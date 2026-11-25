@@ -1,0 +1,1136 @@
+@model IskurOtomasyon.Models.Student
+@{
+    Layout = null;
+    var workPlans = ViewBag.WorkPlans as List<IskurOtomasyon.Models.WorkPlan> ?? new List<IskurOtomasyon.Models.WorkPlan>();
+    var attendances = ViewBag.Attendances as List<IskurOtomasyon.Models.Attendance> ?? new List<IskurOtomasyon.Models.Attendance>();
+    var leaveRequests = ViewBag.LeaveRequests as List<IskurOtomasyon.Models.LeaveRequest> ?? new List<IskurOtomasyon.Models.LeaveRequest>();
+    var absenceReports = ViewBag.AbsenceReports as List<IskurOtomasyon.Models.LeaveRequest> ?? new List<IskurOtomasyon.Models.LeaveRequest>();
+    var tasks = ViewBag.Tasks as List<IskurOtomasyon.Models.TaskItem> ?? new List<IskurOtomasyon.Models.TaskItem>();
+
+    double totalPlannedHours = ViewBag.TotalPlannedHours != null ? (double)ViewBag.TotalPlannedHours : 0;
+    double totalCompletedHours = ViewBag.TotalCompletedHours != null ? (double)ViewBag.TotalCompletedHours : 0;
+    int pendingLeaveDays = ViewBag.PendingLeaveDays != null ? (int)ViewBag.PendingLeaveDays : 0;
+    int remainingLeaveDays = Model.TotalLeaveEntitlement - Model.UsedLeaveDays;
+    bool isLeaveNearLimit = Model.UsedLeaveDays >= IskurOtomasyon.Models.SystemRulesAndSecurity.LeaveWarningThreshold;
+
+    string[] ayAdlari = { "", "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık" };
+
+    var latestPlan = workPlans.OrderByDescending(wp => wp.Year).ThenByDescending(wp => wp.Month).FirstOrDefault();
+    int latestPlannedDays = latestPlan?.Days.Count ?? 0;
+    bool isLatestApproved = latestPlan?.Status == "Onaylandi";
+    string initials = $"{(Model.FirstName.Length > 0 ? Model.FirstName[0] : 'Ö')}{(Model.LastName.Length > 0 ? Model.LastName[0] : 'Ğ')}".ToUpper();
+}
+
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Öğrenci Paneli - Teknoloji Fakültesi İŞKUR Otomasyonu</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" />
+    <link rel="stylesheet" href="/css/site.css" />
+    <style>
+        .calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 6px;
+        }
+        .cal-header-cell {
+            text-align: center;
+            font-size: 11.5px;
+            font-weight: 700;
+            color: #475569;
+            padding: 6px 4px;
+            background-color: #F1F5F9;
+            border-radius: 4px;
+        }
+        .cal-day-cell {
+            border-radius: 6px;
+            padding: 8px 6px;
+            min-height: 64px;
+            font-size: 12px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            transition: all 0.15s ease;
+            position: relative;
+            user-select: none;
+        }
+        /* Gri: Henüz belirlenmemiş / boş gün (Madde 4.1) */
+        .cal-day-neutral {
+            background-color: #F8FAFC;
+            border: 1px solid #CBD5E1;
+            color: #0F172A;
+            cursor: pointer;
+        }
+        .cal-day-neutral:hover {
+            border-color: #0066B2;
+            background-color: #EFF4FF;
+        }
+        /* Yeşil: Çalışmaya uygun / seçilmiş gün (Madde 4.1) */
+        .cal-day-selected-green {
+            background-color: #DCFCE7;
+            border: 2px solid #059669;
+            color: #065F46;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        /* Sarı: Ders bulunan veya açıklama girilmesi gereken gün (Madde 4.1) */
+        .cal-day-selected-yellow {
+            background-color: #FEF3C7;
+            border: 2px solid #D97706;
+            color: #92400E;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        /* Kırmızı: Resmî tatil ya da hafta sonu - seçilemez (Madde 4.1) */
+        .cal-day-red-blocked {
+            background-color: #FEE2E2;
+            border: 1px solid #FCA5A5;
+            color: #991B1B;
+            cursor: not-allowed;
+            opacity: 0.85;
+        }
+        .cal-day-empty {
+            background-color: transparent;
+            border: 1px dashed #E2E8F0;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Üst Kurumsal Bar (Topbar) -->
+    <header class="app-topbar d-flex align-items-center justify-content-between">
+        <div class="d-flex align-items-center gap-3">
+            <div class="d-flex align-items-center gap-2">
+                <div class="rounded d-flex align-items-center justify-content-center text-white fw-bold" style="width: 36px; height: 36px; background-color: #0F355C;">
+                    <i class="bi bi-bank2"></i>
+                </div>
+                <div>
+                    <div class="fw-bold" style="color: #0F172A; font-size: 15px; line-height: 1.2;">Teknoloji Fakültesi İŞKUR Otomasyonu</div>
+                    <div class="text-muted" style="font-size: 11.5px;">T.C. Üniversite & İŞKUR İş Birliği Portalı</div>
+                </div>
+            </div>
+
+            <div class="vr mx-2 d-none d-md-block"></div>
+
+            <div class="d-none d-md-flex align-items-center gap-2 px-3 py-1 rounded" style="background-color: #EFF4FF; border: 1px solid #DCE9FF;">
+                <i class="bi bi-calendar3 text-primary" style="font-size: 13px;"></i>
+                <span class="small fw-semibold" style="color: #0F355C;">Kayıt Dönemi: @Model.RegistrationYear</span>
+                <span class="badge bg-white text-primary border" style="font-size: 11px;">Öğrenci Çalışma Modülü</span>
+            </div>
+        </div>
+
+        <div class="d-flex align-items-center gap-3">
+            <span class="role-badge role-ogrenci">
+                <i class="bi bi-mortarboard-fill"></i> @(Model.IsActive ? "Aktif İŞKUR Öğrencisi" : "Pasif Kayıt")
+            </span>
+            <div class="text-end d-none d-sm-block">
+                <div class="fw-semibold" style="font-size: 13px; color: #0F172A;">@Model.FirstName @Model.LastName</div>
+                <div class="text-muted tabular-nums" style="font-size: 11px;">No: @Model.StudentNumber</div>
+            </div>
+            <a href="/Account/Logout" class="btn-iskur-danger">
+                <i class="bi bi-box-arrow-right me-1"></i> Çıkış
+            </a>
+        </div>
+    </header>
+
+    <div class="app-wrapper">
+        <!-- Sol Kurumsal Menü (Sidebar - Tüm Modüller Aktif) -->
+        <aside class="app-sidebar">
+            <div>
+                <div class="sidebar-section-title">Öğrenci Modülleri</div>
+                <nav class="nav flex-column">
+                    <a href="#planOlusturSection" class="sidebar-nav-link active">
+                        <i class="bi bi-calendar-week-fill"></i> Aylık Çalışma Planı (Takvim)
+                    </a>
+                    <a href="#qrYoklamaSection" class="sidebar-nav-link">
+                        <i class="bi bi-qr-code-scan"></i> Dinamik QR ile Devam Kaydı
+                        <span class="badge bg-success-subtle text-success border ms-auto" style="font-size: 10px;">30sn</span>
+                    </a>
+                    <a href="#izinTalepSection" class="sidebar-nav-link">
+                        <i class="bi bi-calendar2-plus"></i> İzin Talebi & 10 Gün Kota
+                        <span class="badge @(isLeaveNearLimit ? "bg-danger-subtle text-danger" : "bg-primary-subtle text-primary") border ms-auto tabular-nums" style="font-size: 10px;">@remainingLeaveDays Gün</span>
+                    </a>
+                    <a href="#gorevlerSection" class="sidebar-nav-link">
+                        <i class="bi bi-list-check"></i> Danışman Görevlerim
+                        <span class="badge bg-light text-dark border ms-auto tabular-nums" style="font-size: 10px;">@tasks.Count</span>
+                    </a>
+                    <a href="#profilKartSection" class="sidebar-nav-link">
+                        <i class="bi bi-person-vcard-fill"></i> Kişisel Profil & IBAN
+                    </a>
+                    <a href="#gecmisPlanlarSection" class="sidebar-nav-link">
+                        <i class="bi bi-clock-history"></i> Geçmiş Dönem Kayıtlarım
+                    </a>
+                </nav>
+            </div>
+
+            <div class="sidebar-info-box">
+                <div class="fw-bold mb-1" style="color: #059669;">
+                    <i class="bi bi-shield-lock-fill me-1" style="font-size: 11px;"></i> KVKK & Veri İzolasyonu
+                </div>
+                <div class="text-muted" style="font-size: 11.5px; line-height: 1.4;">
+                    Oturumunuz yalnızca kendi kişisel verilerinize, çalışma saatlerinize ve izin/devam kayıtlarınıza erişecek şekilde sınırlandırılmıştır.
+                </div>
+            </div>
+        </aside>
+
+        <!-- Ana İçerik Alanı -->
+        <main class="app-main">
+            <div>
+                <!-- Bildirim Mesajları -->
+                @if (TempData["Success"] != null)
+                {
+                    <div class="alert alert-success alert-dismissible fade show shadow-sm py-2 px-3 mb-3 d-flex align-items-center" role="alert" style="border-radius: 6px;">
+                        <i class="bi bi-check-circle-fill me-2"></i>
+                        <div>@TempData["Success"]</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                }
+                @if (TempData["Error"] != null)
+                {
+                    <div class="alert alert-danger alert-dismissible fade show shadow-sm py-2 px-3 mb-3 d-flex align-items-center" role="alert" style="border-radius: 6px;">
+                        <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                        <div>@TempData["Error"]</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                }
+                @if (isLeaveNearLimit)
+                {
+                    <div class="alert alert-warning shadow-sm py-2 px-3 mb-3 d-flex align-items-center" style="border-radius: 6px;">
+                        <i class="bi bi-exclamation-octagon-fill me-2 fs-5"></i>
+                        <div class="small">
+                            <strong>İzin Hakkı Sınır Uyarısı (Madde 5.1):</strong> Toplam @Model.TotalLeaveEntitlement günlük izin hakkınızın <strong>@Model.UsedLeaveDays gününü</strong> kullandınız (Kalan: <strong>@remainingLeaveDays gün</strong>). Sınırın aşılması durumunda Fakülte Sekreterliği ve Dekanlık ekranlarında ilişik kesme değerlendirmesi uyarısı oluşturulur.
+                        </div>
+                    </div>
+                }
+
+                <!-- Öğrenci Özet Kartı -->
+                <div class="inst-card p-3 px-4 mb-3">
+                    <div class="row align-items-center g-3">
+                        <div class="col-lg-8">
+                            <div class="d-flex align-items-center gap-3">
+                                <div class="avatar-initials" style="width: 48px; height: 48px; font-size: 16px;">@initials</div>
+                                <div>
+                                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                        <span class="fw-bold fs-6" style="color: #0F172A;">@Model.FirstName @Model.LastName</span>
+                                        <span class="role-badge role-ogrenci">@(Model.Department?.DepartmentName ?? "-")</span>
+                                        <span class="badge bg-light text-dark border tabular-nums">No: @Model.StudentNumber</span>
+                                        <span class="badge bg-success-subtle text-success border tabular-nums">Başlangıç: @Model.StartDate.ToString("dd.MM.yyyy")</span>
+                                    </div>
+                                    <div class="text-muted small">
+                                        Görev Birimi (Dekanlık Ataması): <strong style="color: #0066B2;">@(Model.Unit?.UnitName ?? "Dekanlık Birim Ataması Bekleniyor")</strong> •
+                                        Danışman (Bölüm Ataması): <strong style="color: #0F172A;">@ViewBag.AdvisorName</strong>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-lg-4 text-lg-end">
+                            <div class="d-inline-flex gap-2">
+                                <a href="#qrYoklamaSection" class="btn-iskur-primary text-decoration-none">
+                                    <i class="bi bi-qr-code-scan me-1"></i> QR Yoklama Ver
+                                </a>
+                                <a href="#izinTalepSection" class="btn-iskur-outline text-decoration-none">
+                                    <i class="bi bi-calendar2-plus me-1"></i> İzin Talep Et
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 4'lü KPI Kartları (Planlanan/Gerçekleşen Saat, İzin Kotası, QR Devam, Görevler) -->
+                <div class="row g-3 mb-3">
+                    <div class="col-sm-6 col-xl-3">
+                        <div class="kpi-card">
+                            <span class="kpi-label">PLANLANAN / GERÇEKLEŞEN SAAT</span>
+                            <div class="kpi-value my-1 tabular-nums">
+                                @totalCompletedHours.ToString("0.#") <span class="fs-6 text-muted fw-normal">/ @totalPlannedHours.ToString("0.#") Saat</span>
+                            </div>
+                            <div class="small text-muted tabular-nums">
+                                Tam Gün: 7.5 Sa • Yarım Gün: 3.75 Sa
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-xl-3">
+                        <div class="kpi-card">
+                            <span class="kpi-label">OTOMATİK İZİN HAKKI TAKİBİ</span>
+                            <div class="kpi-value my-1 tabular-nums" style="color: @(isLeaveNearLimit ? "#DC2626" : "#0066B2");">
+                                @remainingLeaveDays <span class="fs-6 text-muted fw-normal">Gün Kaldı</span>
+                            </div>
+                            <div class="small text-muted tabular-nums">
+                                Toplam: @Model.TotalLeaveEntitlement • Kullanılan: @Model.UsedLeaveDays • Bekleyen: @pendingLeaveDays
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-xl-3">
+                        <div class="kpi-card">
+                            <span class="kpi-label">KAREKOD DEVAM & DEVAMSIZLIK</span>
+                            <div class="kpi-value my-1 tabular-nums" style="color: #059669;">
+                                @attendances.Count <span class="fs-6 text-muted fw-normal">Gün Yoklama</span>
+                            </div>
+                            <div class="small @(absenceReports.Count > 0 ? "text-danger fw-bold" : "text-muted") tabular-nums">
+                                Bildirilen Devamsızlık: @absenceReports.Count Gün
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-xl-3">
+                        <div class="kpi-card">
+                            <span class="kpi-label">DANIŞMAN GÖREVLERİ</span>
+                            <div class="kpi-value my-1 tabular-nums">
+                                @tasks.Count(t => t.IsCompleted) <span class="fs-6 text-muted fw-normal">/ @tasks.Count Tamamlandı</span>
+                            </div>
+                            <div class="small text-muted tabular-nums">
+                                Aktif Görev: @tasks.Count(t => !t.IsCompleted) Adet
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 1: RENKLİ TAKVİM GÖRÜNÜMLÜ AYLIK ÇALIŞMA PLANI MODÜLÜ (Madde 4 & 4.1) -->
+                <div id="planOlusturSection" class="inst-card p-4 mb-4">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 pb-2 border-bottom gap-2">
+                        <div>
+                            <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15.5px;">
+                                <i class="bi bi-calendar-week-fill text-primary me-1"></i> Aylık Çalışma Planı Oluşturma ve Renkli Takvim Modülü (Madde 4)
+                            </h6>
+                            <span class="text-muted" style="font-size: 12px;">
+                                Kural: Haftada <strong>en az 1, en fazla 3 gün</strong> seçilebilir. Resmî tatiller ve hafta sonları seçilemez. Vize/final günlerini boş bırakabilirsiniz.
+                            </span>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2" style="font-size: 11px;">
+                            <span class="badge px-2 py-1" style="background:#DCFCE7; color:#065F46; border:1px solid #059669;">
+                                <i class="bi bi-check-circle-fill me-1"></i>Yeşil: Seçilen Çalışma Günü
+                            </span>
+                            <span class="badge px-2 py-1" style="background:#FEF3C7; color:#92400E; border:1px solid #D97706;">
+                                <i class="bi bi-exclamation-triangle-fill me-1"></i>Sarı: Ders / Açıklama Günü
+                            </span>
+                            <span class="badge px-2 py-1" style="background:#FEE2E2; color:#991B1B; border:1px solid #FCA5A5;">
+                                <i class="bi bi-lock-fill me-1"></i>Kırmızı: Resmî Tatil / Hafta Sonu
+                            </span>
+                            <span class="badge px-2 py-1" style="background:#F8FAFC; color:#475569; border:1px solid #CBD5E1;">
+                                <i class="bi bi-dash-circle me-1"></i>Gri: Belirlenmemiş / Boş Gün
+                            </span>
+                        </div>
+                    </div>
+
+                    <form method="post" asp-action="CreateWorkPlan" id="workPlanForm">
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-3">
+                                <label class="form-label small fw-semibold">Plan Yılı</label>
+                                <select id="planYear" name="year" class="form-select form-select-inst tabular-nums" onchange="renderColorCalendar()">
+                                    <option value="2025">2025</option>
+                                    <option value="2026" selected>2026</option>
+                                    <option value="2027">2027</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small fw-semibold">Plan Ayı</label>
+                                <select id="planMonth" name="month" class="form-select form-select-inst" onchange="renderColorCalendar()">
+                                    <option value="1">Ocak (1 Ocak Tatil)</option>
+                                    <option value="2">Şubat</option>
+                                    <option value="3">Mart</option>
+                                    <option value="4">Nisan (23 Nisan Tatil)</option>
+                                    <option value="5">Mayıs (1 & 19 Mayıs Tatil)</option>
+                                    <option value="6">Haziran</option>
+                                    <option value="7">Temmuz (15 Temmuz Tatil)</option>
+                                    <option value="8">Ağustos (30 Ağustos Tatil)</option>
+                                    <option value="9">Eylül</option>
+                                    <option value="10">Ekim (29 Ekim Tatil)</option>
+                                    <option value="11" selected>Kasım</option>
+                                    <option value="12">Aralık</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">Çalışma Zaman Dilimi (Tam Gün / Yarım Gün / Ders Durumu - Madde 4.1)</label>
+                                <select id="defaultSlotType" name="defaultSlotType" class="form-select form-select-inst" onchange="updateCalendarVisualMode()">
+                                    <option value="TamGun">Tam Gün Çalışma (08:30 - 17:00 • 7.5 Saat) [Yeşil]</option>
+                                    <option value="OgledenOnce">Yarım Gün: Öğleden Önce (08:30 - 12:15 • 3.75 Saat) [Yeşil]</option>
+                                    <option value="OgledenSonra">Yarım Gün: Öğleden Sonra (13:15 - 17:00 • 3.75 Saat) [Yeşil]</option>
+                                    <option value="DersUyarisi">Ders Bulunan / Zorunlu Gün Seçimi (Açıklama Zorunlu) [Sarı]</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- 7 Sütunlu Renkli Aylık Takvim Görünümü -->
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="small fw-bold" style="color: #0F172A;">
+                                    <i class="bi bi-grid-3x3-gap-fill text-primary me-1"></i> Aylık Takvim Görünümü (Günlere Tıklayarak Seçin / Kaldırın):
+                                </span>
+                                <div class="d-flex gap-2 align-items-center">
+                                    <span id="weeklyRuleStatus" class="badge bg-info-subtle text-primary border" style="font-size: 11px;">
+                                        Haftalık Kural: En az 1, En fazla 3 Gün
+                                    </span>
+                                    <span id="selectedDaysBadge" class="badge bg-primary text-white tabular-nums" style="font-size: 11.5px;">
+                                        Seçilen: 0 Gün (0 Saat)
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div class="calendar-grid mb-1">
+                                <div class="cal-header-cell">Pazartesi</div>
+                                <div class="cal-header-cell">Salı</div>
+                                <div class="cal-header-cell">Çarşamba</div>
+                                <div class="cal-header-cell">Perşembe</div>
+                                <div class="cal-header-cell">Cuma</div>
+                                <div class="cal-header-cell text-danger">Cumartesi</div>
+                                <div class="cal-header-cell text-danger">Pazar</div>
+                            </div>
+                            <div id="colorCalendarGrid" class="calendar-grid">
+                                <!-- JavaScript ile dinamik takvim hücreleri oluşturulur -->
+                            </div>
+                            <div id="hiddenDateInputsContainer"></div>
+                        </div>
+
+                        <div class="row g-3 align-items-end">
+                            <div class="col-md-8">
+                                <label class="form-label small fw-semibold">
+                                    Ders Programı Beyanı / Vize-Final Haftası veya Dolu Gün Açıklama Notu (Madde 4.1)
+                                </label>
+                                <input type="text" id="reasonNoteInput" name="reasonNote" maxlength="250" class="form-control form-control-inst" placeholder="Örn: Seçtiğim günlerde dersim bulunmamaktadır / Çarşamba öğleden sonra dersim olduğu için sabah seçildi..." />
+                            </div>
+                            <div class="col-md-4 text-end">
+                                <button type="submit" class="btn-iskur-navy w-100 py-2">
+                                    <i class="bi bi-send-check-fill me-1"></i> Planı Kaydet ve Onaya Gönder
+                                </button>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- BÖLÜM 2: DİNAMİK KAREKOD (30 SN) İLE DEVAM TAKİBİ VE İZİN TALEBİ YAN YANA -->
+                <div class="row g-4 mb-4">
+                    <!-- Sol: 30 Saniyede Yenilenen Dinamik Karekod ile Devam Takibi (Madde 6) -->
+                    <div class="col-lg-6" id="qrYoklamaSection">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                        <i class="bi bi-qr-code-scan text-primary me-1"></i> Dinamik Karekod ile Devam Takibi (Madde 6)
+                                    </h6>
+                                    <span class="text-muted" style="font-size: 11.5px;">Her 30 saniyede bir yenilenen karekodu okutarak günlük yoklama kaydı oluşturun</span>
+                                </div>
+                                <span class="badge bg-success-subtle text-success border">30sn Canlı QR</span>
+                            </div>
+
+                            <!-- Canlı Terminal Karekod Simülasyonu ve Okutma Kutusu -->
+                            <div class="p-3 rounded mb-3" style="background: linear-gradient(135deg, #EFF4FF 0%, #F8FAFC 100%); border: 1px solid #DCE9FF;">
+                                <div class="row align-items-center g-3">
+                                    <div class="col-sm-4 text-center">
+                                        <div class="p-2 bg-white rounded border shadow-sm d-inline-block">
+                                            <svg id="studentQrSvg" width="96" height="96" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                                                <rect width="100" height="100" fill="#ffffff" />
+                                                <rect x="8" y="8" width="26" height="26" fill="none" stroke="#0F355C" stroke-width="6" />
+                                                <rect x="15" y="15" width="12" height="12" fill="#0F355C" />
+                                                <rect x="66" y="8" width="26" height="26" fill="none" stroke="#0F355C" stroke-width="6" />
+                                                <rect x="73" y="15" width="12" height="12" fill="#0F355C" />
+                                                <rect x="8" y="66" width="26" height="26" fill="none" stroke="#0F355C" stroke-width="6" />
+                                                <rect x="15" y="73" width="12" height="12" fill="#0F355C" />
+                                                <g id="qrDynamicMatrix" fill="#0066B2">
+                                                    <rect x="42" y="12" width="8" height="8" />
+                                                    <rect x="42" y="28" width="16" height="8" />
+                                                    <rect x="42" y="44" width="12" height="12" />
+                                                    <rect x="62" y="44" width="8" height="16" />
+                                                    <rect x="78" y="44" width="14" height="8" />
+                                                    <rect x="44" y="68" width="14" height="8" />
+                                                    <rect x="66" y="68" width="18" height="18" />
+                                                </g>
+                                            </svg>
+                                            <div id="liveQrCodeText" class="fw-bold tabular-nums mt-1" style="font-size: 12px; color: #0F355C;">@ViewBag.ActiveQrToken</div>
+                                        </div>
+                                    </div>
+                                    <div class="col-sm-8">
+                                        <div class="d-flex justify-content-between align-items-center mb-1">
+                                            <span class="small fw-bold" style="color: #0F355C;">
+                                                <i class="bi bi-arrow-repeat me-1"></i> Kalan Geçerlilik Süresi:
+                                            </span>
+                                            <span class="badge bg-primary tabular-nums"><span id="qrCountdownSec">@ViewBag.QrRemainingSeconds</span> sn</span>
+                                        </div>
+                                        <div class="progress mb-2" style="height: 6px; background-color: #CBD5E1;">
+                                            <div id="qrProgressBar" class="progress-bar bg-primary" style="width: 100%; transition: width 0.9s linear;"></div>
+                                        </div>
+                                        <p class="text-muted mb-2" style="font-size: 11.5px; line-height: 1.35;">
+                                            Birim terminalindeki 30 saniyelik dinamik karekod süresi dolduğunda otomatik geçersiz olur ve aynı gün mükerrer kayda izin vermez.
+                                        </p>
+                                        <form method="post" asp-action="CheckInWithQr" class="d-flex gap-2">
+                                            <input type="text" id="qrTokenInput" name="qrToken" value="@ViewBag.ActiveQrToken" maxlength="12" class="form-control form-control-inst tabular-nums fw-bold" style="max-width: 135px;" required />
+                                            <button type="submit" class="btn-iskur-primary w-100">
+                                                <i class="bi bi-camera-fill me-1"></i> Karekodu Okut & Yoklama Ver
+                                            </button>
+                                        </form>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Öğrencinin Geçmiş Karekod Devam Kayıtları -->
+                            <div class="small fw-bold mb-2" style="color: #0F172A;">
+                                <i class="bi bi-check2-square text-success me-1"></i> Kayıtlı Devam (Yoklama) Geçmişim (@attendances.Count Gün)
+                            </div>
+                            <div class="table-responsive" style="max-height: 210px; overflow-y: auto;">
+                                <table class="table-institutional">
+                                    <thead>
+                                        <tr>
+                                            <th>Tarih</th>
+                                            <th>Giriş Saati</th>
+                                            <th>Doğrulama Yöntemi</th>
+                                            <th>Durum</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @if (!attendances.Any())
+                                        {
+                                            <tr>
+                                                <td colspan="4" class="text-center text-muted py-3 small">Henüz devam kaydınız bulunmuyor.</td>
+                                            </tr>
+                                        }
+                                        @foreach (var att in attendances)
+                                        {
+                                            <tr>
+                                                <td class="fw-semibold tabular-nums">@att.AttendanceDate.ToString("dd.MM.yyyy")</td>
+                                                <td class="tabular-nums">@att.CheckInTime.ToString(@"hh\:mm\:ss")</td>
+                                                <td><span class="badge bg-light text-dark border">@att.VerificationMethod</span></td>
+                                                <td><span class="status-pill status-approved"><i class="bi bi-check-lg"></i> İşlendi</span></td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sağ: İzin Talep Formu ve 10 Gün İzin Kotası Takibi (Madde 5 & 5.1) -->
+                    <div class="col-lg-6" id="izinTalepSection">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                        <i class="bi bi-calendar2-plus-fill text-primary me-1"></i> İzin Talep Formu ve Kota Takibi (Madde 5)
+                                    </h6>
+                                    <span class="text-muted" style="font-size: 11.5px;">Toplam @Model.TotalLeaveEntitlement gün izin hakkınızdan kalan: <strong class="text-primary">@remainingLeaveDays gün</strong></span>
+                                </div>
+                                <span class="badge bg-primary-subtle text-primary border tabular-nums">Kalan: @remainingLeaveDays / @Model.TotalLeaveEntitlement Gün</span>
+                            </div>
+
+                            <form method="post" asp-action="CreateLeaveRequest" class="mb-3">
+                                <div class="row g-2 mb-2">
+                                    <div class="col-sm-4">
+                                        <label class="form-label small fw-semibold mb-1">Başlangıç Tarihi</label>
+                                        <input type="date" id="leaveStart" name="startDate" value="@DateTime.Today.ToString("yyyy-MM-dd")" onchange="calcLeaveDaysPreview()" class="form-control form-control-inst tabular-nums" required />
+                                    </div>
+                                    <div class="col-sm-4">
+                                        <label class="form-label small fw-semibold mb-1">Bitiş Tarihi</label>
+                                        <input type="date" id="leaveEnd" name="endDate" value="@DateTime.Today.ToString("yyyy-MM-dd")" onchange="calcLeaveDaysPreview()" class="form-control form-control-inst tabular-nums" required />
+                                    </div>
+                                    <div class="col-sm-4">
+                                        <label class="form-label small fw-semibold mb-1">İzin Türü</label>
+                                        <select name="leaveType" class="form-select form-select-inst" required>
+                                            <option value="Sağlık Raporu">Sağlık Raporu</option>
+                                            <option value="Sınav / Ders Mazereti">Sınav / Ders Mazereti</option>
+                                            <option value="İdari / Kişisel Mazeret">İdari / Kişisel Mazeret</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-sm-7">
+                                        <label class="form-label small fw-semibold mb-1">İzin Gerekçesi</label>
+                                        <input type="text" name="reason" maxlength="200" class="form-control form-control-inst" placeholder="İzin talebinizin detaylı gerekçesi..." required />
+                                    </div>
+                                    <div class="col-sm-5">
+                                        <label class="form-label small fw-semibold mb-1">Varsa Belge / Rapor No</label>
+                                        <input type="text" name="documentNote" maxlength="100" class="form-control form-control-inst" placeholder="Örn: E-Nabız Rapor #441" />
+                                    </div>
+                                </div>
+                                <div class="d-flex justify-content-between align-items-center pt-1">
+                                    <span id="leaveDaysPreviewText" class="small text-muted tabular-nums">
+                                        <i class="bi bi-calculator me-1"></i> Hesaplanan Süre: <strong>1 İş Günü</strong> (Onay sonrası kalan hak: @(Math.Max(remainingLeaveDays - 1, 0)) Gün)
+                                    </span>
+                                    <button type="submit" class="btn-iskur-primary py-1 px-3">
+                                        <i class="bi bi-send-fill me-1"></i> İzin Talebi Oluştur
+                                    </button>
+                                </div>
+                            </form>
+
+                            <!-- İzin Talepleri ve Son Durum Tablosu -->
+                            <div class="small fw-bold mb-2" style="color: #0F172A;">
+                                <i class="bi bi-journal-medical text-primary me-1"></i> İzin Başvurularım ve Onay Durumları (Dekanlık / Sekreterlik)
+                            </div>
+                            <div class="table-responsive" style="max-height: 185px; overflow-y: auto;">
+                                <table class="table-institutional">
+                                    <thead>
+                                        <tr>
+                                            <th>Tarih Aralığı & Süre</th>
+                                            <th>Tür & Gerekçe</th>
+                                            <th>Onay Durumu</th>
+                                            <th>Onaylayan & Tarih</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @if (!leaveRequests.Any())
+                                        {
+                                            <tr>
+                                                <td colspan="4" class="text-center text-muted py-3 small">Henüz izin talebiniz bulunmuyor.</td>
+                                            </tr>
+                                        }
+                                        @foreach (var lr in leaveRequests)
+                                        {
+                                            int daysCount = IskurOtomasyon.Models.SystemRulesAndSecurity.CalculateBusinessDays(lr.StartDate, lr.EndDate);
+                                            <tr>
+                                                <td class="tabular-nums">
+                                                    <div class="fw-semibold">@lr.StartDate.ToString("dd.MM.yyyy") - @lr.EndDate.ToString("dd.MM.yyyy")</div>
+                                                    <span class="badge bg-light text-dark border">@daysCount İş Günü</span>
+                                                </td>
+                                                <td>
+                                                    <div class="fw-semibold" style="font-size: 12px;">@lr.LeaveType</div>
+                                                    <div class="text-muted" style="font-size: 11px;">@lr.Reason</div>
+                                                </td>
+                                                <td>
+                                                    @if (lr.Status == "Onaylandi")
+                                                    {
+                                                        <span class="status-pill status-approved"><i class="bi bi-check-circle-fill"></i> Onaylandı</span>
+                                                    }
+                                                    else if (lr.Status == "Reddedildi")
+                                                    {
+                                                        <span class="status-pill" style="background:#FEE2E2; color:#991B1B;"><i class="bi bi-x-circle-fill"></i> Reddedildi</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="status-pill status-pending"><i class="bi bi-clock-fill"></i> Bekliyor</span>
+                                                    }
+                                                </td>
+                                                <td class="tabular-nums" style="font-size: 11px;">
+                                                    @if (lr.ApprovalDate.HasValue)
+                                                    {
+                                                        <div>@(lr.ApprovedByUser?.Email ?? "Fakülte Yönetimi")</div>
+                                                        <div class="text-muted">@lr.ApprovalDate.Value.ToString("dd.MM.yyyy HH:mm")</div>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="text-muted">İnceleniyor</span>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 3: DANIŞMAN TARAFINDAN VERİLEN GÖREVLER VE DEĞERLENDİRMELER (Madde 8) -->
+                <div id="gorevlerSection" class="inst-card p-4 mb-4">
+                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                        <div>
+                            <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                <i class="bi bi-list-check text-primary me-1"></i> Danışman Öğretim Elemanı Görevleri ve Performans Değerlendirmeleri (Madde 8)
+                            </h6>
+                            <span class="text-muted" style="font-size: 12px;">Danışmanınız (@ViewBag.AdvisorName) tarafından size atanan görevler, hedef tarihler ve değerlendirme notları</span>
+                        </div>
+                        <span class="badge bg-light text-dark border tabular-nums">Toplam @tasks.Count Görev</span>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table-institutional">
+                            <thead>
+                                <tr>
+                                    <th>Görev Tanımı</th>
+                                    <th>Danışman</th>
+                                    <th>Atanma & Hedef Tarih</th>
+                                    <th>Danışman Değerlendirme Notu</th>
+                                    <th>Tamamlanma Durumu</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if (!tasks.Any())
+                                {
+                                    <tr>
+                                        <td colspan="5" class="text-center text-muted py-3 small">Henüz danışmanınız tarafından atanmış bir görev bulunmuyor.</td>
+                                    </tr>
+                                }
+                                @foreach (var t in tasks)
+                                {
+                                    <tr>
+                                        <td class="fw-semibold" style="color: #0F172A; max-width: 340px;">@t.TaskDescription</td>
+                                        <td>@(t.Advisor != null ? $"{t.Advisor.Title} {t.Advisor.FullName}" : ViewBag.AdvisorName)</td>
+                                        <td class="tabular-nums" style="font-size: 12px;">
+                                            <div>Atanma: @t.AssignedDate.ToString("dd.MM.yyyy")</div>
+                                            <div class="text-primary fw-semibold">Hedef: @t.DueDate.ToString("dd.MM.yyyy")</div>
+                                        </td>
+                                        <td style="font-size: 12px; color: #475569;">
+                                            @(string.IsNullOrWhiteSpace(t.AdvisorNote) ? "Değerlendirme bekleniyor..." : t.AdvisorNote)
+                                        </td>
+                                        <td>
+                                            @if (t.IsCompleted)
+                                            {
+                                                <span class="status-pill status-approved">
+                                                    <i class="bi bi-check-circle-fill"></i> Tamamlandı @(t.CompletedDate.HasValue ? $"({t.CompletedDate.Value:dd.MM.yyyy})" : "")
+                                                </span>
+                                            }
+                                            else
+                                            {
+                                                <span class="status-pill status-pending">
+                                                    <i class="bi bi-hourglass-split"></i> Devam Ediyor
+                                                </span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 4: KİŞİSEL PROFİL GÜNCELLEME VE GEÇMİŞ AYLARIN ÇALIŞMA PLANLARI -->
+                <div class="row g-4">
+                    <!-- Sol: Kişisel Profil, IBAN & Telefon Güncelleme -->
+                    <div class="col-lg-4" id="profilKartSection">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                    <i class="bi bi-person-lines-fill text-primary me-1"></i> Öğrenci Dosyası & Bilgileri
+                                </h6>
+                                <span class="status-pill status-approved">Aktif Kayıt</span>
+                            </div>
+
+                            <div class="mb-2">
+                                <div class="text-muted" style="font-size: 11px;">ÖĞRENCİ NUMARASI & T.C. KİMLİK</div>
+                                <div class="fw-bold tabular-nums" style="color: #0F172A;">@Model.StudentNumber • @Model.TcNo</div>
+                            </div>
+                            <div class="mb-2">
+                                <div class="text-muted" style="font-size: 11px;">FAKÜLTE BÖLÜMÜ</div>
+                                <div class="fw-semibold" style="color: #0F172A;">@(Model.Department?.DepartmentName ?? "-")</div>
+                            </div>
+                            <div class="mb-2">
+                                <div class="text-muted" style="font-size: 11px;">GÖREV YERİ / BİRİM (DEKANLIK ATAMASI)</div>
+                                <div class="fw-semibold" style="color: #0066B2;">@(Model.Unit?.UnitName ?? "Dekanlık Ataması Bekleniyor")</div>
+                            </div>
+                            <div class="mb-3">
+                                <div class="text-muted" style="font-size: 11px;">DANIŞMAN ÖĞRETİM ELEMANI (BÖLÜM ATAMASI)</div>
+                                <div class="fw-semibold" style="color: #0F172A;">@ViewBag.AdvisorName</div>
+                            </div>
+
+                            <!-- Profil Güncelleme Formu -->
+                            <div class="pt-2 border-top">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <span class="small fw-bold" style="color: #0F172A;">İletişim & IBAN Güncelle</span>
+                                    <span class="badge bg-light text-secondary border" style="font-size: 10px;">Form CRUD</span>
+                                </div>
+                                <form method="post" asp-action="UpdateProfile">
+                                    <div class="mb-2">
+                                        <div class="d-flex justify-content-between align-items-center mb-1">
+                                            <label class="form-label small text-muted mb-0">Telefon Numarası</label>
+                                            <span class="text-muted tabular-nums" style="font-size: 10.5px;">05XX XXX XX XX</span>
+                                        </div>
+                                        <input type="text" id="studentPhoneInput" name="phoneNumber" value="@Model.PhoneNumber" maxlength="14" minlength="14" inputmode="numeric" oninput="formatPhoneInput(this)" class="form-control form-control-inst tabular-nums" required />
+                                    </div>
+                                    <div class="mb-3">
+                                        <div class="d-flex justify-content-between align-items-center mb-1">
+                                            <label class="form-label small text-muted mb-0">TR IBAN Numarası</label>
+                                            <span class="text-muted tabular-nums" style="font-size: 10.5px;">26 Hane (TR + 24)</span>
+                                        </div>
+                                        <input type="text" id="studentIbanInput" name="iban" value="@Model.Iban" maxlength="32" minlength="32" inputmode="numeric" oninput="formatIbanInput(this)" class="form-control form-control-inst tabular-nums" required />
+                                    </div>
+                                    <button type="submit" class="btn-iskur-outline w-100">
+                                        <i class="bi bi-pencil-square me-1"></i> Bilgilerimi Güncelle
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sağ: Geçmiş Ay ve Yıllara Ait Kayıtlı Çalışma Planları -->
+                    <div class="col-lg-8" id="gecmisPlanlarSection">
+                        <div class="inst-card overflow-hidden h-100">
+                            <div class="p-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2 border-bottom">
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                        <i class="bi bi-clock-history text-primary me-1"></i> Kayıtlı Aylık Çalışma Planlarım (Geçmiş & Güncel Dönemler)
+                                    </h6>
+                                    <span class="text-muted" style="font-size: 12px;">Önceki ay ve yıllara ait çalışma planlarınız korunur ve dönem bazında filtrelenebilir</span>
+                                </div>
+
+                                <form method="get" asp-action="Index" class="d-flex gap-2 align-items-center">
+                                    <select name="filterYear" class="form-select form-select-inst py-1 tabular-nums" style="width: 105px; font-size: 12.5px;">
+                                        <option value="">Yıl: Tümü</option>
+                                        <option value="2025" selected="@(ViewBag.FilterYear != null && (int)ViewBag.FilterYear == 2025)">2025</option>
+                                        <option value="2026" selected="@(ViewBag.FilterYear != null && (int)ViewBag.FilterYear == 2026)">2026</option>
+                                        <option value="2027" selected="@(ViewBag.FilterYear != null && (int)ViewBag.FilterYear == 2027)">2027</option>
+                                    </select>
+                                    <select name="filterMonth" class="form-select form-select-inst py-1" style="width: 115px; font-size: 12.5px;">
+                                        <option value="">Ay: Tümü</option>
+                                        @for (int m = 1; m <= 12; m++)
+                                        {
+                                            <option value="@m" selected="@(ViewBag.FilterMonth != null && (int)ViewBag.FilterMonth == m)">@ayAdlari[m]</option>
+                                        }
+                                    </select>
+                                    <button type="submit" class="btn-iskur-primary py-1 px-2" style="font-size: 12.5px;">
+                                        <i class="bi bi-funnel"></i> Filtrele
+                                    </button>
+                                    @if (ViewBag.FilterYear != null || ViewBag.FilterMonth != null)
+                                    {
+                                        <a href="/Student/Index" class="btn-iskur-outline py-1 px-2 text-decoration-none" style="font-size: 12.5px;">Sıfırla</a>
+                                    }
+                                </form>
+                            </div>
+
+                            <div class="table-responsive">
+                                <table class="table-institutional">
+                                    <thead>
+                                        <tr>
+                                            <th>Dönem (Yıl / Ay)</th>
+                                            <th>Gün & Saat</th>
+                                            <th>Onay Durumu</th>
+                                            <th>Planlanan Çalışma Tarihleri & Zaman Dilimi</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @if (!workPlans.Any())
+                                        {
+                                            <tr>
+                                                <td colspan="4" class="text-center text-muted py-4 small">Seçilen kriterlere uygun çalışma planı bulunmuyor.</td>
+                                            </tr>
+                                        }
+                                        @foreach (var plan in workPlans)
+                                        {
+                                            double planHours = plan.Days.Sum(d => d.IsHalfDay ? 3.75 : 7.5);
+                                            <tr>
+                                                <td class="fw-bold tabular-nums" style="color: #0F172A;">
+                                                    <div>@plan.Year / @ayAdlari[plan.Month]</div>
+                                                    <span class="text-muted fw-normal" style="font-size: 10.5px;">Son İşlem: @((plan.UpdatedAt ?? plan.CreatedAt).ToString("dd.MM.yyyy"))</span>
+                                                </td>
+                                                <td class="tabular-nums fw-semibold">
+                                                    <div>@plan.Days.Count Gün</div>
+                                                    <span class="text-primary small">@planHours.ToString("0.#") Saat</span>
+                                                </td>
+                                                <td>
+                                                    @if (plan.Status == "Onaylandi")
+                                                    {
+                                                        <span class="status-pill status-approved"><i class="bi bi-check-circle-fill"></i> Onaylandı</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="status-pill status-pending"><i class="bi bi-clock-fill"></i> Onay Bekliyor</span>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    <div class="d-flex flex-wrap gap-1">
+                                                        @foreach (var d in plan.Days.OrderBy(x => x.WorkDate))
+                                                        {
+                                                            bool isYellow = d.HalfDaySlot == "DersUyarisi" || !string.IsNullOrWhiteSpace(d.ReasonNote);
+                                                            <span class="badge tabular-nums" style="font-weight: 500; background-color: @(isYellow ? "#FEF3C7" : "#DCFCE7"); color: @(isYellow ? "#92400E" : "#065F46"); border: 1px solid @(isYellow ? "#D97706" : "#059669");">
+                                                                @d.WorkDate.ToString("dd.MM.yyyy")
+                                                                @if (d.IsHalfDay)
+                                                                {
+                                                                    <span>(@(d.HalfDaySlot == "OgledenOnce" ? "Ö.Önce" : "Ö.Sonra"))</span>
+                                                                }
+                                                            </span>
+                                                        }
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Kurumsal Alt Bilgi (Footer) -->
+            <footer class="app-footer">
+                <div>
+                    <i class="bi bi-circle-fill text-success me-1" style="font-size: 8px;"></i>
+                    <strong>SQL Server (IskurOtomasyonDB) Bağlı</strong> • Öğrenci Oturumu: @Model.StudentNumber
+                </div>
+                <div>
+                    © 2026 Teknoloji Fakültesi İŞKUR Otomasyonu — Tam Sürüm
+                </div>
+            </footer>
+        </main>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        const monthShortNames = ["", "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
+        let selectedDatesSet = new Set();
+
+        // Resmî Tatil Günleri Listesi (Madde 4.1 - Ulusal ve Dinî Bayramlar)
+        function checkOfficialHolidayJs(year, month, day) {
+            const key = `${month}-${day}`;
+            const holidays = {
+                "1-1": "Yılbaşı Tatili",
+                "4-23": "23 Nisan Ulusal Egemenlik Bayramı",
+                "5-1": "1 Mayıs Emek ve Dayanışma Günü",
+                "5-19": "19 Mayıs Gençlik ve Spor Bayramı",
+                "7-15": "15 Temmuz Demokrasi Günü",
+                "8-30": "30 Ağustos Zafer Bayramı",
+                "10-29": "29 Ekim Cumhuriyet Bayramı"
+            };
+            const religiousHolidays = {
+                "2025-3-30": "Ramazan Bayramı 1. Gün",
+                "2025-3-31": "Ramazan Bayramı 2. Gün",
+                "2025-4-1": "Ramazan Bayramı 3. Gün",
+                "2025-6-6": "Kurban Bayramı 1. Gün",
+                "2025-6-7": "Kurban Bayramı 2. Gün",
+                "2025-6-8": "Kurban Bayramı 3. Gün",
+                "2025-6-9": "Kurban Bayramı 4. Gün",
+                "2026-3-20": "Ramazan Bayramı 1. Gün",
+                "2026-3-21": "Ramazan Bayramı 2. Gün",
+                "2026-3-22": "Ramazan Bayramı 3. Gün",
+                "2026-5-27": "Kurban Bayramı 1. Gün",
+                "2026-5-28": "Kurban Bayramı 2. Gün",
+                "2026-5-29": "Kurban Bayramı 3. Gün",
+                "2026-5-30": "Kurban Bayramı 4. Gün",
+                "2027-3-9": "Ramazan Bayramı 1. Gün",
+                "2027-3-10": "Ramazan Bayramı 2. Gün",
+                "2027-3-11": "Ramazan Bayramı 3. Gün",
+                "2027-5-16": "Kurban Bayramı 1. Gün",
+                "2027-5-17": "Kurban Bayramı 2. Gün",
+                "2027-5-18": "Kurban Bayramı 3. Gün",
+                "2027-5-19": "Kurban Bayramı 4. Gün"
+            };
+            return holidays[key] || religiousHolidays[`${year}-${month}-${day}`] || null;
+        }
+
+        function renderColorCalendar() {
+            const year = parseInt(document.getElementById("planYear").value);
+            const month = parseInt(document.getElementById("planMonth").value);
+            const grid = document.getElementById("colorCalendarGrid");
+            grid.innerHTML = "";
+            selectedDatesSet.clear();
+
+            const firstDayOfMonth = new Date(year, month - 1, 1);
+            // Pazartesi=0 ... Pazar=6 indeksine dönüştür
+            const startOffset = (firstDayOfMonth.getDay() + 6) % 7;
+            const daysInMonth = new Date(year, month, 0).getDate();
+
+            for (let i = 0; i < startOffset; i++) {
+                const emptyCell = document.createElement("div");
+                emptyCell.className = "cal-day-cell cal-day-empty";
+                grid.appendChild(emptyCell);
+            }
+
+            for (let d = 1; d <= daysInMonth; d++) {
+                const dateObj = new Date(year, month - 1, d);
+                const dayOfWeek = dateObj.getDay(); // 0=Pazar, 6=Cumartesi
+                const isWeekend = (dayOfWeek === 0 || dayOfWeek === 6);
+                const holidayName = checkOfficialHolidayJs(year, month, d);
+
+                const yyyy = year.toString();
+                const mm = month < 10 ? "0" + month : month.toString();
+                const dd = d < 10 ? "0" + d : d.toString();
+                const isoDate = `${yyyy}-${mm}-${dd}`;
+
+                const cell = document.createElement("div");
+                cell.dataset.isoDate = isoDate;
+
+                if (isWeekend || holidayName) {
+                    // Kırmızı: Resmî tatil veya hafta sonu (seçilemez)
+                    cell.className = "cal-day-cell cal-day-red-blocked";
+                    cell.innerHTML = `
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="fw-bold tabular-nums">${d} ${monthShortNames[month]}</span>
+                            <i class="bi bi-lock-fill"></i>
+                        </div>
+                        <div style="font-size: 10px; line-height: 1.2;">
+                            ${holidayName ? holidayName : "Hafta Sonu"}
+                        </div>
+                    `;
+                } else {
+                    // Gri: Henüz belirlenmemiş / seçilebilir gün
+                    cell.className = "cal-day-cell cal-day-neutral";
+                    cell.innerHTML = `
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="fw-bold tabular-nums">${d} ${monthShortNames[month]}</span>
+                            <i class="bi bi-circle status-icon"></i>
+                        </div>
+                        <div class="status-label text-muted" style="font-size: 10.5px;">Boş Gün (Seçilebilir)</div>
+                    `;
+                    cell.onclick = function () {
+                        toggleCalendarDay(cell, isoDate);
+                    };
+                }
+
+                grid.appendChild(cell);
+            }
+
+            syncHiddenDateInputs();
+        }
+
+        function getMondayKey(isoDate) {
+            const parts = isoDate.split("-");
+            const dt = new Date(parseInt(parts[0]), parseInt(parts[1]) - 1, parseInt(parts[2]));
+            const diff = (dt.getDay() + 6) % 7;
+            dt.setDate(dt.getDate() - diff);
+            return dt.toISOString().slice(0, 10);
+        }
+
+        function toggleCalendarDay(cell, isoDate) {
+            if (selectedDatesSet.has(isoDate)) {
+                selectedDatesSet.delete(isoDate);
+            } else {
+                // Haftada en fazla 3 gün kontrolü (Madde 4.1)
+                const targetWeekKey = getMondayKey(isoDate);
+                let countInSameWeek = 0;
+                selectedDatesSet.forEach(dt => {
+                    if (getMondayKey(dt) === targetWeekKey) countInSameWeek++;
+                });
+
+                if (countInSameWeek >= 3) {
+                    alert("Mevzuat Kuralı (Madde 4.1): Öğrenci haftada en az 1 gün, en fazla 3 gün çalışma planlayabilir! Bu haftada zaten 3 gün seçtiniz.");
+                    return;
+                }
+                selectedDatesSet.add(isoDate);
+            }
+            updateCalendarVisualMode();
+            syncHiddenDateInputs();
+        }
+
+        function updateCalendarVisualMode() {
+            const slotType = document.getElementById("defaultSlotType").value;
+            const isYellowMode = (slotType === "DersUyarisi");
+            const isHalfDay = (slotType === "OgledenOnce" || slotType === "OgledenSonra");
+
+            let slotLabel = "Tam Gün (7.5 Sa)";
+            if (slotType === "OgledenOnce") slotLabel = "Yarım: Ö.Önce (3.75 Sa)";
+            else if (slotType === "OgledenSonra") slotLabel = "Yarım: Ö.Sonra (3.75 Sa)";
+            else if (slotType === "DersUyarisi") slotLabel = "Ders/Açıklama Günü";
+
+            const cells = document.querySelectorAll("#colorCalendarGrid .cal-day-cell[data-iso-date]");
+            cells.forEach(cell => {
+                if (cell.classList.contains("cal-day-red-blocked")) return;
+                const iso = cell.dataset.isoDate;
+                const iconEl = cell.querySelector(".status-icon");
+                const labelEl = cell.querySelector(".status-label");
+
+                if (selectedDatesSet.has(iso)) {
+                    cell.className = isYellowMode
+                        ? "cal-day-cell cal-day-selected-yellow"
+                        : "cal-day-cell cal-day-selected-green";
+                    if (iconEl) iconEl.className = isYellowMode ? "bi bi-exclamation-triangle-fill status-icon" : "bi bi-check-circle-fill status-icon";
+                    if (labelEl) {
+                        labelEl.className = "status-label";
+                        labelEl.style.fontSize = "10.5px";
+                        labelEl.textContent = slotLabel;
+                    }
+                } else {
+                    cell.className = "cal-day-cell cal-day-neutral";
+                    if (iconEl) iconEl.className = "bi bi-circle status-icon";
+                    if (labelEl) {
+                        labelEl.className = "status-label text-muted";
+                        labelEl.style.fontSize = "10.5px";
+                        labelEl.textContent = "Boş Gün (Seçilebilir)";
+                    }
+                }
+            });
+
+            syncHiddenDateInputs();
+        }
+
+        function syncHiddenDateInputs() {
+            const container = document.getElementById("hiddenDateInputsContainer");
+            container.innerHTML = "";
+            const sorted = Array.from(selectedDatesSet).sort();
+            sorted.forEach(iso => {
+                const inp = document.createElement("input");
+                inp.type = "hidden";
+                inp.name = "workDates";
+                inp.value = iso;
+                container.appendChild(inp);
+            });
+
+            const slotType = document.getElementById("defaultSlotType").value;
+            const hrsPerDay = (slotType === "OgledenOnce" || slotType === "OgledenSonra") ? 3.75 : 7.5;
+            const totalHrs = sorted.length * hrsPerDay;
+
+            const badge = document.getElementById("selectedDaysBadge");
+            if (badge) {
+                badge.textContent = `Seçilen: ${sorted.length} Gün (${totalHrs} Saat)`;
+            }
+        }
+
+        // Canlı 30 Saniyelik Dinamik Karekod Sayacı (Madde 6)
+        let qrRemaining = parseInt("@ViewBag.QrRemainingSeconds") || 30;
+        function tickQrTimer() {
+            qrRemaining--;
+            if (qrRemaining <= 0) {
+                fetch('/Student/GetLiveQrToken')
+                    .then(r => r.json())
+                    .then(data => {
+                        qrRemaining = data.remainingSeconds;
+                        document.getElementById("liveQrCodeText").textContent = data.token;
+                        document.getElementById("qrTokenInput").value = data.token;
+                        updateQrVisualElements();
+                    })
+                    .catch(() => { qrRemaining = 30; });
+            } else {
+                updateQrVisualElements();
+            }
+        }
+
+        function updateQrVisualElements() {
+            const secEl = document.getElementById("qrCountdownSec");
+            const barEl = document.getElementById("qrProgressBar");
+            if (secEl) secEl.textContent = qrRemaining;
+            if (barEl) barEl.style.width = `${Math.max((qrRemaining / 30) * 100, 3)}%`;
+        }
+
+        // İzin Günü Canlı Önizleme Hesabı (Madde 5.1)
+        function calcLeaveDaysPreview() {
+            const sVal = document.getElementById("leaveStart").value;
+            const eVal = document.getElementById("leaveEnd").value;
+            const previewEl = document.getElementById("leaveDaysPreviewText");
+            if (!sVal || !eVal || !previewEl) return;
+
+            const sDate = new Date(sVal);
+            const eDate = new Date(eVal);
+            if (eDate < sDate) {
+                previewEl.innerHTML = `<span class="text-danger fw-bold">Bitiş tarihi başlangıç tarihinden önce olamaz!</span>`;
+                return;
+            }
+            let days = 0;
+            for (let d = new Date(sDate); d <= eDate; d.setDate(d.getDate() + 1)) {
+                const dw = d.getDay();
+                if (dw !== 0 && dw !== 6 && !checkOfficialHolidayJs(d.getMonth() + 1, d.getDate())) {
+                    days++;
+                }
+            }
+            days = Math.max(days, 1);
+            const rem = Math.max(@remainingLeaveDays - days, 0);
+            previewEl.innerHTML = `<i class="bi bi-calculator me-1"></i> Hesaplanan Süre: <strong>${days} İş Günü</strong> (Onay sonrası kalan hak: <strong>${rem} Gün</strong>)`;
+        }
+
+        function formatPhoneInput(input) {
+            let digits = input.value.replace(/\D/g, '');
+            if (digits.length > 0 && digits[0] !== '0') digits = '0' + digits;
+            digits = digits.slice(0, 11);
+            let formatted = '';
+            if (digits.length > 0) formatted = digits.substring(0, 4);
+            if (digits.length > 4) formatted += ' ' + digits.substring(4, 7);
+            if (digits.length > 7) formatted += ' ' + digits.substring(7, 9);
+            if (digits.length > 9) formatted += ' ' + digits.substring(9, 11);
+            input.value = formatted;
+        }
+
+        function formatIbanInput(input) {
+            let raw = input.value.toUpperCase();
+            if (raw.startsWith('TR')) raw = raw.substring(2);
+            let digits = raw.replace(/\D/g, '').slice(0, 24);
+            let full = 'TR' + digits;
+            let groups = [];
+            for (let i = 0; i < full.length; i += 4) {
+                groups.push(full.substring(i, i + 4));
+            }
+            input.value = groups.join(' ');
+        }
+
+        document.addEventListener("DOMContentLoaded", function () {
+            renderColorCalendar();
+            updateQrVisualElements();
+            setInterval(tickQrTimer, 1000);
+        });
+    </script>
+</body>
+</html>
