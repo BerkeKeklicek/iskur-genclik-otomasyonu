@@ -1,0 +1,1553 @@
+@model List<IskurOtomasyon.Models.Student>
+@{
+    Layout = null;
+    string role = ViewBag.RoleName as string ?? "Dekanlik";
+    var departments = ViewBag.Departments as List<IskurOtomasyon.Models.Department> ?? new List<IskurOtomasyon.Models.Department>();
+    var units = ViewBag.Units as List<IskurOtomasyon.Models.Unit> ?? new List<IskurOtomasyon.Models.Unit>();
+    var advisors = ViewBag.Advisors as List<IskurOtomasyon.Models.Advisor> ?? new List<IskurOtomasyon.Models.Advisor>();
+    var assignments = ViewBag.Assignments as List<IskurOtomasyon.Models.AdvisorAssignment> ?? new List<IskurOtomasyon.Models.AdvisorAssignment>();
+    var allAssignmentHistory = ViewBag.AllAssignmentHistory as List<IskurOtomasyon.Models.AdvisorAssignment> ?? new List<IskurOtomasyon.Models.AdvisorAssignment>();
+    var workPlans = ViewBag.WorkPlans as List<IskurOtomasyon.Models.WorkPlan> ?? new List<IskurOtomasyon.Models.WorkPlan>();
+    var attendances = ViewBag.Attendances as List<IskurOtomasyon.Models.Attendance> ?? new List<IskurOtomasyon.Models.Attendance>();
+    var leaveRequests = ViewBag.LeaveRequests as List<IskurOtomasyon.Models.LeaveRequest> ?? new List<IskurOtomasyon.Models.LeaveRequest>();
+    var absenceReports = ViewBag.AbsenceReports as List<IskurOtomasyon.Models.LeaveRequest> ?? new List<IskurOtomasyon.Models.LeaveRequest>();
+    var tasks = ViewBag.Tasks as List<IskurOtomasyon.Models.TaskItem> ?? new List<IskurOtomasyon.Models.TaskItem>();
+    var recentLogs = ViewBag.RecentLogs as List<IskurOtomasyon.Models.AuditLog> ?? new List<IskurOtomasyon.Models.AuditLog>();
+
+    string[] ayAdlari = { "", "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık" };
+
+    int totalStudents = Model.Count;
+    int activeStudentsCount = Model.Count(s => s.IsActive);
+    int pendingPlansCount = workPlans.Count(wp => wp.Status != "Onaylandi" && Model.Any(s => s.StudentId == wp.StudentId));
+    int pendingLeavesCount = leaveRequests.Count(l => l.Status == "Bekliyor");
+    int riskStudentsCount = Model.Count(s => s.UsedLeaveDays >= (int)(ViewBag.LeaveWarningThreshold ?? 7));
+
+    bool isDeanOrSec = (role == "Dekanlik" || role == "FakulteSekreterligi");
+    bool isDeptChair = (role == "BolumBaskani");
+    bool isAdvisor = (role == "Danisman");
+
+    string roleTitle = role switch
+    {
+        "Dekanlik" => "Dekanlık Yönetim Konsolu (Tüm Fakülte)",
+        "FakulteSekreterligi" => "Fakülte Sekreterliği Konsolu (Tüm Fakülte)",
+        "BolumBaskani" => "Bölüm Başkanlığı Konsolu (Bölüm Bazlı Yetki)",
+        "Danisman" => "Danışman Öğretim Elemanı Konsolu (Atanan Öğrenciler)",
+        _ => "Yönetim Konsolu"
+    };
+
+    string roleBadgeClass = role switch
+    {
+        "Dekanlik" => "role-dekanlik",
+        "FakulteSekreterligi" => "role-sekreterlik",
+        "BolumBaskani" => "role-bolumbaskani",
+        "Danisman" => "role-danisman",
+        _ => "role-dekanlik"
+    };
+}
+
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@roleTitle - İŞKUR Otomasyonu</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" />
+    <link rel="stylesheet" href="/css/site.css" />
+    <style>
+        @@media print {
+            .app-sidebar, .app-topbar, .no-print { display: none !important; }
+            .app-main { padding: 0 !important; margin: 0 !important; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Üst Kurumsal Bar (Topbar) -->
+    <header class="app-topbar d-flex align-items-center justify-content-between">
+        <div class="d-flex align-items-center gap-3">
+            <div class="d-flex align-items-center gap-2">
+                <div class="rounded d-flex align-items-center justify-content-center text-white fw-bold" style="width: 36px; height: 36px; background-color: #0F355C;">
+                    <i class="bi bi-bank2"></i>
+                </div>
+                <div>
+                    <div class="fw-bold" style="color: #0F172A; font-size: 15px; line-height: 1.2;">Teknoloji Fakültesi İŞKUR Otomasyonu</div>
+                    <div class="text-muted" style="font-size: 11.5px;">T.C. Üniversite & İŞKUR İş Birliği Portalı</div>
+                </div>
+            </div>
+
+            <div class="vr mx-2 d-none d-md-block"></div>
+
+            <div class="d-none d-md-flex align-items-center gap-2 px-3 py-1 rounded" style="background-color: #EFF4FF; border: 1px solid #DCE9FF;">
+                <i class="bi bi-shield-lock-fill text-primary" style="font-size: 13px;"></i>
+                <span class="small fw-semibold" style="color: #0F355C;">@roleTitle</span>
+            </div>
+        </div>
+
+        <div class="d-flex align-items-center gap-3">
+            <span class="role-badge @roleBadgeClass">
+                <i class="bi bi-person-Vcard"></i> @role
+            </span>
+            <div class="text-end d-none d-sm-block">
+                <div class="fw-semibold" style="font-size: 13px; color: #0F172A;">@ViewBag.Email</div>
+                <div class="text-muted" style="font-size: 11px;">Yetkili Oturumu Aktif</div>
+            </div>
+            <a href="/Account/Logout" class="btn-iskur-danger">
+                <i class="bi bi-box-arrow-right me-1"></i> Çıkış
+            </a>
+        </div>
+    </header>
+
+    <div class="app-wrapper">
+        <!-- Sol Kurumsal Menü (Sidebar - Tüm Modüller Aktif) -->
+        <aside class="app-sidebar">
+            <div>
+                <div class="sidebar-section-title">Yönetim Modülleri</div>
+                <nav class="nav flex-column">
+                    <a href="#ogrenciTabloSection" class="sidebar-nav-link active">
+                        <i class="bi bi-people-fill"></i> Öğrenci Yönetimi & Filtreleme
+                        <span class="badge bg-light text-dark border ms-auto tabular-nums" style="font-size: 10px;">@totalStudents</span>
+                    </a>
+                    <a href="#qrDevamSection" class="sidebar-nav-link">
+                        <i class="bi bi-qr-code-scan"></i> Dinamik QR & Devam Takibi
+                        <span class="badge bg-success-subtle text-success border ms-auto" style="font-size: 10px;">30sn</span>
+                    </a>
+                    <a href="#izinDevamsizlikSection" class="sidebar-nav-link">
+                        <i class="bi bi-calendar2-check-fill"></i> İzin Onay & Devamsızlık
+                        @if (pendingLeavesCount > 0 || absenceReports.Any())
+                        {
+                            <span class="badge bg-warning-subtle text-warning-emphasis border ms-auto tabular-nums" style="font-size: 10px;">@(pendingLeavesCount + absenceReports.Count)</span>
+                        }
+                    </a>
+                    <a href="#gorevDegerlendirmeSection" class="sidebar-nav-link">
+                        <i class="bi bi-clipboard2-check-fill"></i> Görev & Danışman Notları
+                        <span class="badge bg-light text-dark border ms-auto tabular-nums" style="font-size: 10px;">@tasks.Count</span>
+                    </a>
+                    <a href="#raporlamaPuantajSection" class="sidebar-nav-link">
+                        <i class="bi bi-file-earmark-spreadsheet-fill"></i> Puantaj & Raporlar (CSV)
+                    </a>
+                    <a href="#denetimAyarlarSection" class="sidebar-nav-link">
+                        <i class="bi bi-sliders"></i> Parametre, Tarihçe & Yedek
+                    </a>
+                </nav>
+            </div>
+
+            <div class="sidebar-info-box">
+                <div class="fw-bold mb-1" style="color: #059669;">
+                    <i class="bi bi-check-circle-fill me-1" style="font-size: 11px;"></i> Rol Bazlı Yetki Matrisi
+                </div>
+                <div class="text-muted" style="font-size: 11.5px; line-height: 1.4;">
+                    @if (isDeanOrSec)
+                    {
+                        <span>Tüm fakülte öğrencileri, birim atama, izin onay, ilişik kesme ve puantaj yetkisi aktiftir.</span>
+                    }
+                    else if (isDeptChair)
+                    {
+                        <span>Bölümünüze ait öğrenciler, danışman atama, devamsızlık inceleme ve bölüm raporlama yetkisi aktiftir.</span>
+                    }
+                    else
+                    {
+                        <span>Danışmanı olduğunuz öğrenciler, çalışma planı onayı, görev değerlendirme ve devamsızlık bildirimi yetkisi aktiftir.</span>
+                    }
+                </div>
+            </div>
+        </aside>
+
+        <!-- Ana İçerik Alanı -->
+        <main class="app-main">
+            <div>
+                <!-- Bildirim Mesajları -->
+                @if (TempData["AdminSuccess"] != null)
+                {
+                    <div class="alert alert-success alert-dismissible fade show shadow-sm py-2 px-3 mb-3 d-flex align-items-center no-print" role="alert" style="border-radius: 6px;">
+                        <i class="bi bi-check-circle-fill me-2"></i>
+                        <div>@TempData["AdminSuccess"]</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                }
+                @if (TempData["AdminError"] != null)
+                {
+                    <div class="alert alert-danger alert-dismissible fade show shadow-sm py-2 px-3 mb-3 d-flex align-items-center no-print" role="alert" style="border-radius: 6px;">
+                        <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                        <div>@TempData["AdminError"]</div>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                    </div>
+                }
+
+                <!-- 4'lü KPI Kartları -->
+                <div class="row g-3 mb-3 no-print">
+                    <div class="col-sm-6 col-xl-3">
+                        <div class="kpi-card">
+                            <span class="kpi-label">KAPSAMDAKİ ÖĞRENCİ SAYISI</span>
+                            <div class="kpi-value my-1 tabular-nums">@totalStudents <span class="fs-6 text-muted fw-normal">Öğrenci</span></div>
+                            <div class="small text-success fw-semibold tabular-nums">
+                                <i class="bi bi-person-check-fill"></i> @activeStudentsCount Aktif • @(totalStudents - activeStudentsCount) Pasif/Ayrılan
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-xl-3">
+                        <div class="kpi-card">
+                            <span class="kpi-label">ÇALIŞMA PLANI & QR YOKLAMA</span>
+                            <div class="kpi-value my-1 tabular-nums" style="color: #0066B2;">@attendances.Count <span class="fs-6 text-muted fw-normal">QR Kaydı</span></div>
+                            <div class="small text-warning-emphasis fw-semibold tabular-nums">
+                                <i class="bi bi-clock-history"></i> @pendingPlansCount Plan Onay Bekliyor
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-xl-3">
+                        <div class="kpi-card">
+                            <span class="kpi-label">İZİN & DEVAMSIZLIK RİSKİ</span>
+                            <div class="kpi-value my-1 tabular-nums" style="color: @(riskStudentsCount > 0 ? "#DC2626" : "#059669");">
+                                @riskStudentsCount <span class="fs-6 text-muted fw-normal">Sınırda/Aşan</span>
+                            </div>
+                            <div class="small text-muted tabular-nums">
+                                Bekleyen İzin: @pendingLeavesCount • Devamsızlık Bild.: @absenceReports.Count
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-sm-6 col-xl-3">
+                        <div class="kpi-card">
+                            <span class="kpi-label">GÖREV & PUANTAJ RAPORLAMA</span>
+                            <div class="kpi-value my-1 tabular-nums">@tasks.Count(t => t.IsCompleted) <span class="fs-6 text-muted fw-normal">/ @tasks.Count Görev</span></div>
+                            <div class="small">
+                                <a href="/Admin/ExportReportCsv?departmentId=@ViewBag.SelectedDepartmentId&advisorId=@ViewBag.SelectedAdvisorId&year=@ViewBag.SelectedYear&month=@ViewBag.SelectedMonth&statusFilter=@ViewBag.SelectedStatusFilter" class="text-decoration-none fw-bold" style="color: #0066B2;">
+                                    <i class="bi bi-file-earmark-excel-fill me-1"></i>Seçili Raporu CSV/Excel İndir
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 1: ÇOK KRİTERLİ SORGULAMA, FİLTRELEME VE VERİ YÖNETİMİ MERKEZİ (Madde 10) -->
+                <div id="filtreSection" class="inst-card p-3 px-4 mb-4 no-print">
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+                        <div>
+                            <div class="small fw-bold" style="color: #0066B2; letter-spacing: 0.03em; font-size: 11px;">
+                                SORGULAMA, FİLTRELEME VE RAPOR DIŞA AKTARMA MOTORU (MADDE 10)
+                            </div>
+                            <h5 class="fw-bold mb-0" style="color: #0F172A;">Öğrenci Kayıt, Atama, Saat, İzin ve Görev Sorgulama Merkezi</h5>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <a href="/Admin/ExportReportCsv?departmentId=@ViewBag.SelectedDepartmentId&advisorId=@ViewBag.SelectedAdvisorId&year=@ViewBag.SelectedYear&month=@ViewBag.SelectedMonth&statusFilter=@ViewBag.SelectedStatusFilter" class="btn-iskur-outline text-decoration-none">
+                                <i class="bi bi-file-earmark-spreadsheet text-success me-1"></i> Filtreyi Excel/CSV Aktar
+                            </a>
+                            @if (isDeanOrSec || isDeptChair)
+                            {
+                                <button class="btn-iskur-primary" type="button" data-bs-toggle="modal" data-bs-target="#addStudentModal">
+                                    <i class="bi bi-person-plus-fill me-1"></i> + Yeni Öğrenci Kaydı Ekle
+                                </button>
+                            }
+                        </div>
+                    </div>
+
+                    <form method="get" asp-action="Index" class="row g-2 align-items-end pt-2 border-top">
+                        <!-- Bölüm Filtresi -->
+                        <div class="col-lg-2 col-md-4">
+                            <label class="form-label small fw-semibold mb-1" style="color: #475569;">Bölüm</label>
+                            <select name="departmentId" class="form-select form-select-inst" @(isDeptChair ? "disabled" : "")>
+                                <option value="">Bölüm: Tümü</option>
+                                @foreach (var dept in departments)
+                                {
+                                    if (ViewBag.SelectedDepartmentId != null && (int)ViewBag.SelectedDepartmentId == dept.DepartmentId)
+                                    {
+                                        <option value="@dept.DepartmentId" selected>@dept.DepartmentName</option>
+                                    }
+                                    else
+                                    {
+                                        <option value="@dept.DepartmentId">@dept.DepartmentName</option>
+                                    }
+                                }
+                            </select>
+                        </div>
+
+                        <!-- Danışman Filtresi -->
+                        <div class="col-lg-2 col-md-4">
+                            <label class="form-label small fw-semibold mb-1" style="color: #475569;">Danışman Öğr. Elemanı</label>
+                            <select name="advisorId" class="form-select form-select-inst">
+                                <option value="">Danışman: Tümü</option>
+                                @foreach (var adv in advisors)
+                                {
+                                    if (ViewBag.SelectedAdvisorId != null && (int)ViewBag.SelectedAdvisorId == adv.AdvisorId)
+                                    {
+                                        <option value="@adv.AdvisorId" selected>@adv.Title @adv.FullName</option>
+                                    }
+                                    else
+                                    {
+                                        <option value="@adv.AdvisorId">@adv.Title @adv.FullName</option>
+                                    }
+                                }
+                            </select>
+                        </div>
+
+                        <!-- Yıl Filtresi -->
+                        <div class="col-lg-1 col-md-4">
+                            <label class="form-label small fw-semibold mb-1" style="color: #475569;">Yıl</label>
+                            <select name="year" class="form-select form-select-inst tabular-nums">
+                                <option value="">Tümü</option>
+                                <option value="2025" selected="@(ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear == 2025)">2025</option>
+                                <option value="2026" selected="@(ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear == 2026)">2026</option>
+                                <option value="2027" selected="@(ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear == 2027)">2027</option>
+                            </select>
+                        </div>
+
+                        <!-- Ay Filtresi -->
+                        <div class="col-lg-1 col-md-4">
+                            <label class="form-label small fw-semibold mb-1" style="color: #475569;">Ay</label>
+                            <select name="month" class="form-select form-select-inst">
+                                <option value="">Tümü</option>
+                                @for (int m = 1; m <= 12; m++)
+                                {
+                                    <option value="@m" selected="@(ViewBag.SelectedMonth != null && (int)ViewBag.SelectedMonth == m)">@ayAdlari[m]</option>
+                                }
+                            </select>
+                        </div>
+
+                        <!-- Aktif / Pasif Durumu Filtresi -->
+                        <div class="col-lg-1 col-md-4">
+                            <label class="form-label small fw-semibold mb-1" style="color: #475569;">Statü</label>
+                            <select name="statusFilter" class="form-select form-select-inst">
+                                <option value="">Tümü</option>
+                                <option value="Aktif" selected="@(ViewBag.SelectedStatusFilter as string == "Aktif")">Aktif</option>
+                                <option value="Pasif" selected="@(ViewBag.SelectedStatusFilter as string == "Pasif")">Pasif/Ayrılan</option>
+                            </select>
+                        </div>
+
+                        <!-- İzin Sınırı Risk Filtresi -->
+                        <div class="col-lg-2 col-md-4">
+                            <label class="form-label small fw-semibold mb-1" style="color: #475569;">İzin/Devamsızlık Sınırı</label>
+                            <select name="leaveRiskFilter" class="form-select form-select-inst">
+                                <option value="">İzin Durumu: Tümü</option>
+                                <option value="SiniraYaklasan" selected="@(ViewBag.SelectedLeaveRiskFilter as string == "SiniraYaklasan")">Sınıra Yaklaşan / Riskli</option>
+                                <option value="SiniriAsan" selected="@(ViewBag.SelectedLeaveRiskFilter as string == "SiniriAsan")">Sınırı Aşan (İlişik Kesme)</option>
+                            </select>
+                        </div>
+
+                        <!-- Görev Durumu Filtresi -->
+                        <div class="col-lg-1 col-md-4">
+                            <label class="form-label small fw-semibold mb-1" style="color: #475569;">Görev</label>
+                            <select name="taskStatusFilter" class="form-select form-select-inst">
+                                <option value="">Tümü</option>
+                                <option value="TamamlanmamisGorev" selected="@(ViewBag.SelectedTaskStatusFilter as string == "TamamlanmamisGorev")">Bekleyen</option>
+                                <option value="TamamlanmisGorev" selected="@(ViewBag.SelectedTaskStatusFilter as string == "TamamlanmisGorev")">Biten</option>
+                            </select>
+                        </div>
+
+                        <!-- Hızlı Arama ve Butonlar -->
+                        <div class="col-lg-2 col-md-8">
+                            <label class="form-label small fw-semibold mb-1" style="color: #475569;">Öğrenci Ara</label>
+                            <div class="d-flex gap-1">
+                                <input type="text" name="search" value="@ViewBag.Search" maxlength="40" class="form-control form-control-inst" placeholder="Ad, No, TC..." />
+                                <button type="submit" class="btn-iskur-primary px-2" title="Filtrele">
+                                    <i class="bi bi-search"></i>
+                                </button>
+                                <a href="/Admin/Index" class="btn-iskur-outline text-decoration-none text-center px-2" title="Sıfırla">
+                                    <i class="bi bi-arrow-counterclockwise"></i>
+                                </a>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- BÖLÜM 2: ÖĞRENCİ YÖNETİMİ, ATAMA VE İLİŞİK KESME TABLOSU -->
+                <div id="ogrenciTabloSection" class="inst-card overflow-hidden mb-4">
+                    <div class="p-3 px-4 d-flex justify-content-between align-items-center border-bottom bg-white">
+                        <div>
+                            <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                <i class="bi bi-people-fill text-primary me-1"></i> İŞKUR Öğrenci Listesi, Birim/Danışman Ataması, Çalışma Planı ve İlişik Kesme Yönetimi
+                            </h6>
+                            <span class="text-muted" style="font-size: 12px;">
+                                Seçili kriterlere göre toplam <strong class="tabular-nums">@Model.Count</strong> öğrenci listeleniyor
+                            </span>
+                        </div>
+                        <span class="status-pill status-approved">
+                            <i class="bi bi-database-check"></i> İlişkisel Veritabanı Aktif
+                        </span>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table-institutional">
+                            <thead>
+                                <tr>
+                                    <th>Öğrenci Bilgisi & Statü</th>
+                                    <th>Bölüm & Görev Birimi</th>
+                                    <th>Danışman Öğr. Elemanı</th>
+                                    <th>Planlanan / QR Saat</th>
+                                    <th>İzin Kotası & Risk</th>
+                                    <th>Aylık Çalışma Planı & Onay</th>
+                                    <th class="text-end no-print">Yönetim İşlemleri</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if (!Model.Any())
+                                {
+                                    <tr>
+                                        <td colspan="7" class="text-center py-4 text-muted">
+                                            <i class="bi bi-inbox fs-4 d-block mb-1"></i>
+                                            Seçilen filtre kriterlerine uygun öğrenci kaydı bulunamadı.
+                                        </td>
+                                    </tr>
+                                }
+                                @foreach (var item in Model)
+                                {
+                                    var activeAssignment = assignments.FirstOrDefault(a => a.StudentId == item.StudentId);
+                                    var adv = activeAssignment?.Advisor;
+                                    string initials = $"{(item.FirstName.Length > 0 ? item.FirstName[0] : 'Ö')}{(item.LastName.Length > 0 ? item.LastName[0] : 'Ğ')}".ToUpper();
+
+                                    var studentPlansQuery = workPlans.Where(wp => wp.StudentId == item.StudentId);
+                                    if (ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear > 0)
+                                        studentPlansQuery = studentPlansQuery.Where(wp => wp.Year == (int)ViewBag.SelectedYear);
+                                    if (ViewBag.SelectedMonth != null && (int)ViewBag.SelectedMonth > 0)
+                                        studentPlansQuery = studentPlansQuery.Where(wp => wp.Month == (int)ViewBag.SelectedMonth);
+
+                                    var displayedPlan = studentPlansQuery
+                                        .OrderByDescending(wp => wp.Year)
+                                        .ThenByDescending(wp => wp.Month)
+                                        .FirstOrDefault();
+
+                                    double stPlannedHours = displayedPlan?.Days.Sum(d => d.IsHalfDay ? 3.75 : 7.5) ?? 0;
+                                    int stAttCount = attendances.Count(a => a.StudentId == item.StudentId);
+                                    double stActualHours = stAttCount * 7.5;
+                                    bool isNearLeaveLimit = item.UsedLeaveDays >= (int)(ViewBag.LeaveWarningThreshold ?? 7);
+                                    bool isOverLeaveLimit = item.UsedLeaveDays >= item.TotalLeaveEntitlement;
+
+                                    <tr style="@(!item.IsActive ? "background-color: #FFF5F5; opacity: 0.88;" : "")">
+                                        <td>
+                                            <div class="d-flex align-items-center gap-2">
+                                                <div class="avatar-initials">@initials</div>
+                                                <div>
+                                                    <div class="d-flex align-items-center gap-1">
+                                                        <span class="fw-bold" style="color: #0F172A;">@item.FirstName @item.LastName</span>
+                                                        @if (item.IsActive)
+                                                        {
+                                                            <span class="badge bg-success-subtle text-success border" style="font-size: 10px;">Aktif</span>
+                                                        }
+                                                        else
+                                                        {
+                                                            <span class="badge bg-danger text-white" style="font-size: 10px;">Pasif / İlişik Kesildi</span>
+                                                        }
+                                                    </div>
+                                                    <div class="text-muted tabular-nums" style="font-size: 11.5px;">
+                                                        No: <strong>@item.StudentNumber</strong> • TC: @item.TcNo
+                                                    </div>
+                                                    <div class="text-muted tabular-nums" style="font-size: 11px;">
+                                                        <i class="bi bi-telephone text-primary me-1"></i>@item.PhoneNumber • Kayıt: @item.RegistrationYear
+                                                        @if (item.EndDate.HasValue)
+                                                        {
+                                                            <span class="text-danger fw-semibold ms-1">(Ayrılış: @item.EndDate.Value.ToString("dd.MM.yyyy"))</span>
+                                                        }
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div class="fw-semibold" style="color: #0F172A; font-size: 13px;">@(item.Department?.DepartmentName ?? "-")</div>
+                                            <div style="font-size: 12px; color: #0066B2;">
+                                                <i class="bi bi-building me-1"></i>@(item.Unit?.UnitName ?? "Dekanlık Ataması Bekleniyor")
+                                            </div>
+                                        </td>
+                                        <td>
+                                            @if (adv != null)
+                                            {
+                                                <span class="role-badge role-danisman">
+                                                    <i class="bi bi-person-badge"></i> @adv.Title @adv.FullName
+                                                </span>
+                                            }
+                                            else
+                                            {
+                                                <span class="status-pill status-none">Danışman Atanmadı</span>
+                                            }
+                                        </td>
+                                        <td class="tabular-nums">
+                                            <div class="fw-semibold" style="font-size: 12.5px; color: #0F172A;">
+                                                Plan: @(displayedPlan?.Days.Count ?? 0) Gün (@stPlannedHours.ToString("0.#") Sa)
+                                            </div>
+                                            <div class="small" style="color: #059669;">
+                                                Gerçekleşen QR: @stAttCount Gün (@stActualHours.ToString("0.#") Sa)
+                                            </div>
+                                        </td>
+                                        <td class="tabular-nums">
+                                            <div class="fw-semibold" style="font-size: 12.5px; color: @(isNearLeaveLimit ? "#DC2626" : "#0F172A");">
+                                                @(item.TotalLeaveEntitlement - item.UsedLeaveDays) Gün Kaldı
+                                            </div>
+                                            <div class="text-muted" style="font-size: 11px;">
+                                                Kullanılan: @item.UsedLeaveDays / @item.TotalLeaveEntitlement Gün
+                                            </div>
+                                            @if (isOverLeaveLimit)
+                                            {
+                                                <span class="badge bg-danger text-white mt-1" style="font-size: 10px;">
+                                                    <i class="bi bi-exclamation-octagon-fill"></i> Sınır Aşıldı!
+                                                </span>
+                                            }
+                                            else if (isNearLeaveLimit)
+                                            {
+                                                <span class="badge bg-warning text-dark mt-1" style="font-size: 10px;">
+                                                    <i class="bi bi-exclamation-triangle-fill"></i> Sınıra Yaklaştı
+                                                </span>
+                                            }
+                                        </td>
+                                        <td>
+                                            @if (displayedPlan != null)
+                                            {
+                                                <div class="d-flex flex-column gap-1 align-items-start">
+                                                    <div class="small fw-bold tabular-nums" style="color: #0F172A;">
+                                                        @ayAdlari[displayedPlan.Month] @displayedPlan.Year (@displayedPlan.Days.Count Gün)
+                                                    </div>
+                                                    @if (displayedPlan.Status == "Onaylandi")
+                                                    {
+                                                        <span class="status-pill status-approved">
+                                                            <i class="bi bi-check-circle-fill"></i> Onaylandı
+                                                        </span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="d-flex align-items-center gap-1">
+                                                            <span class="status-pill status-pending">
+                                                                <i class="bi bi-clock-fill"></i> Bekliyor
+                                                            </span>
+                                                            <form method="post" asp-action="ApprovePlan" class="d-inline">
+                                                                <input type="hidden" name="workPlanId" value="@displayedPlan.WorkPlanId" />
+                                                                <button type="submit" class="btn-iskur-navy py-1 px-2" style="font-size: 11px;">
+                                                                    <i class="bi bi-check2-all"></i> Onayla
+                                                                </button>
+                                                            </form>
+                                                        </div>
+                                                    }
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <span class="status-pill status-none">Plan Kaydı Yok</span>
+                                            }
+                                        </td>
+                                        <td class="text-end no-print">
+                                            <div class="d-inline-flex flex-wrap gap-1 justify-content-end">
+                                                @if (isDeanOrSec || isDeptChair)
+                                                {
+                                                    <button type="button" class="btn-iskur-outline py-1 px-2" style="font-size: 11.5px;"
+                                                            onclick="openEditModal(@item.StudentId, '@item.FirstName @item.LastName', @item.DepartmentId, @(item.UnitId ?? 0), @(activeAssignment?.AdvisorId ?? 0))">
+                                                        <i class="bi bi-pencil-square"></i> Atama
+                                                    </button>
+                                                }
+                                                @if (isDeanOrSec)
+                                                {
+                                                    <button type="button" class="btn @(item.IsActive ? "btn-outline-danger" : "btn-outline-success") btn-sm py-1 px-2" style="font-size: 11.5px; border-radius: 4px;"
+                                                            onclick="openTerminationModal(@item.StudentId, '@item.FirstName @item.LastName', @(item.IsActive ? "false" : "true"))">
+                                                        <i class="bi @(item.IsActive ? "bi-person-x-fill" : "bi-person-check-fill")"></i> @(item.IsActive ? "İlişik Kes" : "Aktifleştir")
+                                                    </button>
+                                                }
+                                                <a href="/Admin/ExportReportCsv?studentId=@item.StudentId&year=@ViewBag.SelectedYear&month=@ViewBag.SelectedMonth" class="btn-iskur-outline py-1 px-2 text-decoration-none" style="font-size: 11.5px;" title="Tek Öğrenci Puantaj CSV İndir">
+                                                    <i class="bi bi-download"></i> CSV
+                                                </a>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 3: DİNAMİK KAREKOD (30 SN) TERMİNALİ VE DEVAM KAYITLARI (Madde 6) -->
+                <div id="qrDevamSection" class="row g-4 mb-4 no-print">
+                    <div class="col-lg-5">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                        <i class="bi bi-qr-code text-primary me-1"></i> Dinamik Karekod Terminali (Madde 6)
+                                    </h6>
+                                    <span class="text-muted" style="font-size: 11.5px;">30 saniyede bir yenilenen karekod ve hatalı kayıt düzeltme</span>
+                                </div>
+                                <span class="badge bg-success-subtle text-success border">30sn Yenileme</span>
+                            </div>
+
+                            <div class="p-3 rounded mb-3 text-center" style="background: #F8FAFC; border: 1px solid #DCE9FF;">
+                                <div class="d-inline-block p-2 bg-white rounded border shadow-sm mb-2">
+                                    <svg width="110" height="110" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                                        <rect width="100" height="100" fill="#ffffff" />
+                                        <rect x="8" y="8" width="26" height="26" fill="none" stroke="#0F355C" stroke-width="6" />
+                                        <rect x="15" y="15" width="12" height="12" fill="#0F355C" />
+                                        <rect x="66" y="8" width="26" height="26" fill="none" stroke="#0F355C" stroke-width="6" />
+                                        <rect x="73" y="15" width="12" height="12" fill="#0F355C" />
+                                        <rect x="8" y="66" width="26" height="26" fill="none" stroke="#0F355C" stroke-width="6" />
+                                        <rect x="15" y="73" width="12" height="12" fill="#0F355C" />
+                                        <rect x="42" y="14" width="14" height="8" fill="#0066B2" />
+                                        <rect x="42" y="32" width="16" height="16" fill="#0F355C" />
+                                        <rect x="64" y="44" width="22" height="10" fill="#0066B2" />
+                                        <rect x="42" y="64" width="12" height="22" fill="#0066B2" />
+                                        <rect x="64" y="64" width="22" height="22" fill="#0F355C" />
+                                    </svg>
+                                </div>
+                                <div class="fw-bold fs-5 tabular-nums" id="adminLiveQrCode" style="color: #0F355C;">@ViewBag.ActiveQrToken</div>
+                                <div class="small text-muted mb-2">
+                                    Yenilenmeye Kalan Süre: <strong class="text-primary tabular-nums"><span id="adminQrSec">@ViewBag.QrRemainingSeconds</span> saniye</strong>
+                                </div>
+                                <div class="progress mx-auto" style="height: 6px; max-width: 240px; background-color: #CBD5E1;">
+                                    <div id="adminQrBar" class="progress-bar bg-primary" style="width: 100%; transition: width 0.9s linear;"></div>
+                                </div>
+                            </div>
+
+                            <!-- Hatalı Devam Kaydı Düzeltme / Yetkili Manuel Yoklama Girişi (Madde 6) -->
+                            <div class="pt-2 border-top">
+                                <div class="small fw-bold mb-2" style="color: #0F172A;">
+                                    <i class="bi bi-wrench-adjustable-circle text-primary me-1"></i> Hatalı Devam Kaydı Düzeltme / Manuel Giriş (Madde 6)
+                                </div>
+                                <form method="post" asp-action="RecordManualAttendance">
+                                    <div class="row g-2 mb-2">
+                                        <div class="col-sm-6">
+                                            <label class="form-label small text-muted mb-1">Öğrenci Seçimi</label>
+                                            <select name="studentId" class="form-select form-select-inst" required>
+                                                @foreach (var s in Model)
+                                                {
+                                                    <option value="@s.StudentId">@s.FirstName @s.LastName (@s.StudentNumber)</option>
+                                                }
+                                            </select>
+                                        </div>
+                                        <div class="col-sm-3">
+                                            <label class="form-label small text-muted mb-1">Tarih</label>
+                                            <input type="date" name="attendanceDate" value="@DateTime.Today.ToString("yyyy-MM-dd")" class="form-control form-control-inst tabular-nums" required />
+                                        </div>
+                                        <div class="col-sm-3">
+                                            <label class="form-label small text-muted mb-1">Saat</label>
+                                            <input type="time" name="checkInTime" value="09:00" class="form-control form-control-inst tabular-nums" required />
+                                        </div>
+                                    </div>
+                                    <div class="d-flex gap-2">
+                                        <input type="text" name="correctionReason" maxlength="120" class="form-control form-control-inst" placeholder="Düzeltme nedeni (Zorunlu - Örn: Terminal bağlantı hatası)" required />
+                                        <button type="submit" class="btn-iskur-primary px-3">Kaydet</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-7">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                        <i class="bi bi-clock-history text-primary me-1"></i> Günlük, Aylık ve Yıllık Devam Kayıtları (`Attendances`)
+                                    </h6>
+                                    <span class="text-muted" style="font-size: 11.5px;">Karekod ile oluşturulan veya yetkili tarafından düzeltme nedeniyle kaydedilen yoklamalar</span>
+                                </div>
+                                <span class="badge bg-light text-dark border tabular-nums">@attendances.Count Kayıt</span>
+                            </div>
+
+                            <div class="table-responsive" style="max-height: 360px; overflow-y: auto;">
+                                <table class="table-institutional">
+                                    <thead>
+                                        <tr>
+                                            <th>Öğrenci</th>
+                                            <th>Tarih</th>
+                                            <th>Giriş Saati</th>
+                                            <th>Doğrulama Yöntemi / Düzeltme Nedeni</th>
+                                            <th>İşlemi Yapan</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @if (!attendances.Any())
+                                        {
+                                            <tr>
+                                                <td colspan="5" class="text-center text-muted py-4 small">Kayıtlı yoklama verisi bulunmuyor.</td>
+                                            </tr>
+                                        }
+                                        @foreach (var att in attendances)
+                                        {
+                                            <tr>
+                                                <td class="fw-semibold">@(att.Student != null ? $"{att.Student.FirstName} {att.Student.LastName}" : "-")</td>
+                                                <td class="tabular-nums">@att.AttendanceDate.ToString("dd.MM.yyyy")</td>
+                                                <td class="tabular-nums fw-bold" style="color: #059669;">@att.CheckInTime.ToString(@"hh\:mm\:ss")</td>
+                                                <td><span class="badge bg-light text-dark border">@att.VerificationMethod</span></td>
+                                                <td class="text-muted" style="font-size: 11.5px;">@(att.RecordedByUser?.Email ?? "QR Terminal")</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 4: İZİN TALEPLERİ ONAY MERKEZİ & DEVAMSIZLIK BİLDİRİMLERİ (Madde 5 & 5.1) -->
+                <div id="izinDevamsizlikSection" class="row g-4 mb-4 no-print">
+                    <!-- Sol: Öğrenci İzin Talepleri ve Dekanlık/Sekreterlik Onayı -->
+                    <div class="col-lg-6">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                        <i class="bi bi-calendar2-check-fill text-primary me-1"></i> Öğrenci İzin Talepleri ve Kota Takibi (Madde 5)
+                                    </h6>
+                                    <span class="text-muted" style="font-size: 11.5px;">Dekanlık ve Fakülte Sekreterliği onayladığında izin hakkından otomatik düşülür</span>
+                                </div>
+                                <span class="badge bg-warning-subtle text-warning-emphasis border tabular-nums">@pendingLeavesCount Bekleyen</span>
+                            </div>
+
+                            <div class="table-responsive" style="max-height: 340px; overflow-y: auto;">
+                                <table class="table-institutional">
+                                    <thead>
+                                        <tr>
+                                            <th>Öğrenci & Kota</th>
+                                            <th>Tarih & Süre</th>
+                                            <th>Tür & Gerekçe</th>
+                                            <th>Durum & İşlem</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @if (!leaveRequests.Any())
+                                        {
+                                            <tr>
+                                                <td colspan="4" class="text-center text-muted py-4 small">İzin talebi bulunmuyor.</td>
+                                            </tr>
+                                        }
+                                        @foreach (var lr in leaveRequests)
+                                        {
+                                            int bDays = IskurOtomasyon.Models.SystemRulesAndSecurity.CalculateBusinessDays(lr.StartDate, lr.EndDate);
+                                            <tr>
+                                                <td>
+                                                    <div class="fw-bold">@(lr.Student != null ? $"{lr.Student.FirstName} {lr.Student.LastName}" : "-")</div>
+                                                    <div class="text-muted tabular-nums" style="font-size: 11px;">
+                                                        Kullanılan: @(lr.Student?.UsedLeaveDays ?? 0) / @(lr.Student?.TotalLeaveEntitlement ?? 10) Gün
+                                                    </div>
+                                                </td>
+                                                <td class="tabular-nums" style="font-size: 12px;">
+                                                    <div>@lr.StartDate.ToString("dd.MM.yyyy") - @lr.EndDate.ToString("dd.MM.yyyy")</div>
+                                                    <span class="badge bg-light text-dark border">@bDays İş Günü</span>
+                                                </td>
+                                                <td>
+                                                    <div class="fw-semibold" style="font-size: 12px;">@lr.LeaveType</div>
+                                                    <div class="text-muted" style="font-size: 11px;">@lr.Reason</div>
+                                                </td>
+                                                <td>
+                                                    @if (lr.Status == "Onaylandi")
+                                                    {
+                                                        <span class="status-pill status-approved"><i class="bi bi-check-lg"></i> Onaylandı</span>
+                                                    }
+                                                    else if (lr.Status == "Reddedildi")
+                                                    {
+                                                        <span class="status-pill" style="background:#FEE2E2; color:#991B1B;"><i class="bi bi-x-lg"></i> Reddedildi</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="d-flex flex-column gap-1">
+                                                            <span class="status-pill status-pending">Bekliyor</span>
+                                                            @if (isDeanOrSec)
+                                                            {
+                                                                <div class="d-flex gap-1">
+                                                                    <form method="post" asp-action="EvaluateLeaveRequest" class="d-inline">
+                                                                        <input type="hidden" name="leaveRequestId" value="@lr.LeaveRequestId" />
+                                                                        <input type="hidden" name="decision" value="Onayla" />
+                                                                        <button type="submit" class="btn btn-success btn-sm py-0 px-2" style="font-size: 11px;">Onayla</button>
+                                                                    </form>
+                                                                    <form method="post" asp-action="EvaluateLeaveRequest" class="d-inline">
+                                                                        <input type="hidden" name="leaveRequestId" value="@lr.LeaveRequestId" />
+                                                                        <input type="hidden" name="decision" value="Reddet" />
+                                                                        <button type="submit" class="btn btn-danger btn-sm py-0 px-2" style="font-size: 11px;">Reddet</button>
+                                                                    </form>
+                                                                </div>
+                                                            }
+                                                        </div>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sağ: Danışman -> Bölüm Başkanı -> Dekanlık Devamsızlık Bildirimleri (Madde 2.2, 2.3 & 8) -->
+                    <div class="col-lg-6">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                        <i class="bi bi-bell-fill text-danger me-1"></i> Devamsızlık Bildirimleri (Danışman -> Bölüm Bşk. -> Dekanlık)
+                                    </h6>
+                                    <span class="text-muted" style="font-size: 11.5px;">Öğrencinin gelmediği günlerin Bölüm Başkanına ve Dekanlığa bildirilmesi</span>
+                                </div>
+                                <span class="badge bg-danger-subtle text-danger border tabular-nums">@absenceReports.Count Bildirim</span>
+                            </div>
+
+                            <!-- Yeni Devamsızlık Bildirimi Oluşturma Formu -->
+                            <form method="post" asp-action="CreateAbsenceReport" class="mb-3 p-2 rounded" style="background-color: #FFF5F5; border: 1px solid #FECACA;">
+                                <div class="row g-2 align-items-end">
+                                    <div class="col-sm-4">
+                                        <label class="form-label small fw-semibold mb-1">Öğrenci</label>
+                                        <select name="studentId" class="form-select form-select-inst" required>
+                                            @foreach (var s in Model)
+                                            {
+                                                <option value="@s.StudentId">@s.FirstName @s.LastName</option>
+                                            }
+                                        </select>
+                                    </div>
+                                    <div class="col-sm-3">
+                                        <label class="form-label small fw-semibold mb-1">Devamsızlık Tarihi</label>
+                                        <input type="date" name="absenceDate" value="@DateTime.Today.ToString("yyyy-MM-dd")" class="form-control form-control-inst tabular-nums" required />
+                                    </div>
+                                    <div class="col-sm-5">
+                                        <label class="form-label small fw-semibold mb-1">Devamsızlık Açıklaması</label>
+                                        <div class="d-flex gap-1">
+                                            <input type="text" name="description" maxlength="150" class="form-control form-control-inst" placeholder="Nöbete gelmedi..." required />
+                                            <button type="submit" class="btn-iskur-danger px-2">Bildir</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </form>
+
+                            <div class="table-responsive" style="max-height: 230px; overflow-y: auto;">
+                                <table class="table-institutional">
+                                    <thead>
+                                        <tr>
+                                            <th>Öğrenci & Tarih</th>
+                                            <th>Bildirim Detayı</th>
+                                            <th>İdari Aşama & İşlem</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @if (!absenceReports.Any())
+                                        {
+                                            <tr>
+                                                <td colspan="3" class="text-center text-muted py-3 small">Devamsızlık bildirimi bulunmuyor.</td>
+                                            </tr>
+                                        }
+                                        @foreach (var rep in absenceReports)
+                                        {
+                                            <tr>
+                                                <td class="tabular-nums">
+                                                    <div class="fw-bold">@(rep.Student != null ? $"{rep.Student.FirstName} {rep.Student.LastName}" : "-")</div>
+                                                    <span class="text-danger small fw-semibold">@rep.StartDate.ToString("dd.MM.yyyy")</span>
+                                                </td>
+                                                <td style="font-size: 11.5px;">@rep.Reason</td>
+                                                <td>
+                                                    @if (rep.Status == "BolumBaskaninda")
+                                                    {
+                                                        <span class="badge bg-warning text-dark mb-1 d-inline-block">Bölüm Başkanında</span>
+                                                        @if (isDeptChair || isDeanOrSec)
+                                                        {
+                                                            <form method="post" asp-action="ForwardAbsenceToDean">
+                                                                <input type="hidden" name="leaveRequestId" value="@rep.LeaveRequestId" />
+                                                                <input type="hidden" name="chairNote" value="Bölüm Başkanlığınca incelendi, Dekanlığa arz olunur." />
+                                                                <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size: 10.5px;">
+                                                                    Dekanlığa Sevk Et
+                                                                </button>
+                                                            </form>
+                                                        }
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="badge bg-danger text-white">Dekanlık İncelemesinde</span>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 5: GÖREV ATAMA VE DANIŞMAN DEĞERLENDİRME MODÜLÜ (Madde 8) -->
+                <div id="gorevDegerlendirmeSection" class="row g-4 mb-4 no-print">
+                    <div class="col-lg-4">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                    <i class="bi bi-clipboard2-plus-fill text-primary me-1"></i> Görev Ata / Değerlendir (Madde 8)
+                                </h6>
+                                <span class="badge bg-primary-subtle text-primary border" id="taskFormModeBadge">Yeni Görev</span>
+                            </div>
+
+                            <form method="post" asp-action="SaveTaskAndEvaluation">
+                                <input type="hidden" id="evalTaskId" name="taskId" value="" />
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold mb-1">Öğrenci Seçimi</label>
+                                    <select id="evalStudentId" name="studentId" class="form-select form-select-inst" required>
+                                        @foreach (var s in Model)
+                                        {
+                                            <option value="@s.StudentId">@s.FirstName @s.LastName (@s.StudentNumber)</option>
+                                        }
+                                    </select>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold mb-1">Görev Açıklaması</label>
+                                    <textarea id="evalTaskDesc" name="taskDescription" rows="2" maxlength="400" class="form-control form-control-inst" placeholder="Öğrencinin yürüteceği görevin detaylı açıklaması..." required></textarea>
+                                </div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-6">
+                                        <label class="form-label small fw-semibold mb-1">Hedef Teslim Tarihi</label>
+                                        <input type="date" id="evalDueDate" name="dueDate" value="@DateTime.Today.AddDays(7).ToString("yyyy-MM-dd")" class="form-control form-control-inst tabular-nums" required />
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-semibold mb-1">Görev Durumu</label>
+                                        <select id="evalIsCompleted" name="isCompleted" class="form-select form-select-inst">
+                                            <option value="false">Tamamlanmadı (Aktif)</option>
+                                            <option value="true">Tamamlandı</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="mb-3">
+                                    <label class="form-label small fw-semibold mb-1">Danışman Değerlendirme Notu (Tarihçeli Saklanır)</label>
+                                    <input type="text" id="evalAdvisorNote" name="advisorNote" maxlength="300" class="form-control form-control-inst" placeholder="Görev performansı hakkında değerlendirme notu..." />
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <button type="submit" class="btn-iskur-primary w-100">
+                                        <i class="bi bi-check2-circle me-1"></i> Görevi / Değerlendirmeyi Kaydet
+                                    </button>
+                                    <button type="button" class="btn-iskur-outline" onclick="resetTaskForm()">Yeni</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-8">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+                                <div>
+                                    <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                        <i class="bi bi-list-task text-primary me-1"></i> Öğrenci Görevleri ve Danışman Değerlendirme Kayıtları
+                                    </h6>
+                                    <span class="text-muted" style="font-size: 11.5px;">Geçmiş görevler ve danışman değerlendirmeleri tarih bilgisiyle korunur</span>
+                                </div>
+                                <span class="badge bg-light text-dark border tabular-nums">@tasks.Count Görev Kaydı</span>
+                            </div>
+
+                            <div class="table-responsive" style="max-height: 340px; overflow-y: auto;">
+                                <table class="table-institutional">
+                                    <thead>
+                                        <tr>
+                                            <th>Öğrenci</th>
+                                            <th>Görev Tanımı</th>
+                                            <th>Atanma / Hedef Tarih</th>
+                                            <th>Danışman Notu (Tarihçeli)</th>
+                                            <th>Durum & İşlem</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @if (!tasks.Any())
+                                        {
+                                            <tr>
+                                                <td colspan="5" class="text-center text-muted py-4 small">Kayıtlı görev bulunmuyor.</td>
+                                            </tr>
+                                        }
+                                        @foreach (var t in tasks)
+                                        {
+                                            <tr>
+                                                <td class="fw-bold">@(t.Student != null ? $"{t.Student.FirstName} {t.Student.LastName}" : "-")</td>
+                                                <td style="font-size: 12px; max-width: 240px;">@t.TaskDescription</td>
+                                                <td class="tabular-nums" style="font-size: 11.5px;">
+                                                    <div>Atanma: @t.AssignedDate.ToString("dd.MM.yyyy")</div>
+                                                    <div class="text-primary fw-semibold">Hedef: @t.DueDate.ToString("dd.MM.yyyy")</div>
+                                                </td>
+                                                <td style="font-size: 11.5px; color: #475569; max-width: 250px;">
+                                                    @(string.IsNullOrWhiteSpace(t.AdvisorNote) ? "-" : t.AdvisorNote)
+                                                </td>
+                                                <td>
+                                                    <div class="d-flex flex-column gap-1 align-items-start">
+                                                        @if (t.IsCompleted)
+                                                        {
+                                                            <span class="status-pill status-approved"><i class="bi bi-check-lg"></i> Tamamlandı</span>
+                                                        }
+                                                        else
+                                                        {
+                                                            <span class="status-pill status-pending">Tamamlanmadı</span>
+                                                        }
+                                                        <button type="button" class="btn-iskur-outline py-0 px-2" style="font-size: 11px;"
+                                                                onclick="fillTaskForEdit(@t.TaskId, @t.StudentId, '@t.TaskDescription.Replace("'", "\\'")', '@t.DueDate.ToString("yyyy-MM-dd")', @(t.IsCompleted ? "true" : "false"))">
+                                                            <i class="bi bi-pencil"></i> Değerlendir
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 6: AYLIK ÇALIŞMA SAATİ VE RESMİ PUANTAJ DÖKÜMÜ MODÜLÜ (Madde 2.1 & 7 - 11 Rapor Türü) -->
+                <div id="raporlamaPuantajSection" class="inst-card overflow-hidden mb-4">
+                    <div class="p-3 px-4 d-flex flex-wrap justify-content-between align-items-center border-bottom bg-white gap-2">
+                        <div>
+                            <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
+                                <i class="bi bi-file-earmark-spreadsheet-fill text-success me-1"></i> Aylık / Yıllık Çalışma Dökümü ve Resmi Puantaj Raporu (Madde 2.1 & 7)
+                            </h6>
+                            <span class="text-muted" style="font-size: 12px;">
+                                T.C. Kimlik No, Ad-Soyad, IBAN, Bölüm, Çalıştığı Birim, Planlanan/Gerçekleşen Günler, Toplam Çalışma Saati ve İzinli Gün Sayısı
+                            </span>
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 no-print">
+                            <select id="reportTypeSelect" class="form-select form-select-inst" style="width: 310px;" onchange="updateExportCsvLink()">
+                                <option value="1">1. Öğrenci Bazında Aylık Çalışma Raporu</option>
+                                <option value="2">2. Bölüm Bazında Aylık Çalışma Raporu</option>
+                                <option value="3">3. Fakülte Genelinde Aylık Çalışma Raporu</option>
+                                <option value="4">4. Öğrenci Bazında Yıllık Çalışma Raporu</option>
+                                <option value="5">5. Planlanan ve Gerçekleşen Gün Karşılaştırması</option>
+                                <option value="6">6. Toplam Çalışma Saati Raporu</option>
+                                <option value="7">7. İzin ve Devamsızlık Raporu</option>
+                                <option value="8">8. Danışman Bazında Öğrenci ve Görev Raporu</option>
+                                <option value="9">9. Aktif ve Pasif Öğrenciler Listesi</option>
+                                <option value="10">10. İzin Hakkı Sınırına Yaklaşan Öğrenciler Listesi</option>
+                                <option value="11">11. İlişik Kesme Değerlendirmesi Gerektiren Durumlar</option>
+                            </select>
+                            <button type="button" class="btn-iskur-outline" onclick="window.print()">
+                                <i class="bi bi-printer me-1"></i> Resmi Çıktı Yazdır
+                            </button>
+                            <a id="exportCsvBtn" href="/Admin/ExportReportCsv?departmentId=@ViewBag.SelectedDepartmentId&advisorId=@ViewBag.SelectedAdvisorId&studentId=@ViewBag.SelectedStudentId&year=@ViewBag.SelectedYear&month=@ViewBag.SelectedMonth&statusFilter=@ViewBag.SelectedStatusFilter&reportType=1" class="btn-iskur-primary text-decoration-none">
+                                <i class="bi bi-file-earmark-excel-fill me-1"></i> Excel / CSV Formatında Dışa Aktar
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table-institutional">
+                            <thead>
+                                <tr>
+                                    <th>T.C. Kimlik No</th>
+                                    <th>Ad ve Soyadı</th>
+                                    <th>IBAN</th>
+                                    <th>Bölümü & Çalıştığı Birim</th>
+                                    <th>İlgili Ay / Yıl</th>
+                                    <th>Planlanan Gün</th>
+                                    <th>Gerçekleşen Gün</th>
+                                    <th>Toplam Çalışma Saati</th>
+                                    <th>İzinli Gün Sayısı</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var st in Model)
+                                {
+                                    var stPlans = workPlans.Where(p => p.StudentId == st.StudentId);
+                                    if (ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear > 0)
+                                        stPlans = stPlans.Where(p => p.Year == (int)ViewBag.SelectedYear);
+                                    if (ViewBag.SelectedMonth != null && (int)ViewBag.SelectedMonth > 0)
+                                        stPlans = stPlans.Where(p => p.Month == (int)ViewBag.SelectedMonth);
+
+                                    var pDays = stPlans.SelectMany(p => p.Days).ToList();
+                                    int pDayCount = pDays.Count;
+                                    double pHours = pDays.Sum(d => d.IsHalfDay ? 3.75 : 7.5);
+
+                                    var stAtts = attendances.Where(a => a.StudentId == st.StudentId);
+                                    if (ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear > 0)
+                                        stAtts = stAtts.Where(a => a.AttendanceDate.Year == (int)ViewBag.SelectedYear);
+                                    if (ViewBag.SelectedMonth != null && (int)ViewBag.SelectedMonth > 0)
+                                        stAtts = stAtts.Where(a => a.AttendanceDate.Month == (int)ViewBag.SelectedMonth);
+
+                                    int aDayCount = stAtts.Count();
+                                    double aHours = aDayCount * 7.5;
+                                    string periodStr = (ViewBag.SelectedYear != null ? ViewBag.SelectedYear.ToString() : "2025-2026")
+                                        + " / " + (ViewBag.SelectedMonth != null ? ayAdlari[(int)ViewBag.SelectedMonth] : "Tüm Aylar");
+
+                                    <tr>
+                                        <td class="tabular-nums fw-semibold">@st.TcNo</td>
+                                        <td class="fw-bold" style="color: #0F172A;">@st.FirstName @st.LastName</td>
+                                        <td class="tabular-nums" style="font-size: 11.5px;">@st.Iban</td>
+                                        <td>
+                                            <div class="fw-semibold" style="font-size: 12px;">@(st.Department?.DepartmentName ?? "-")</div>
+                                            <div class="text-muted" style="font-size: 11px;">@(st.Unit?.UnitName ?? "Atanmadı")</div>
+                                        </td>
+                                        <td class="tabular-nums">@periodStr</td>
+                                        <td class="tabular-nums fw-semibold">@pDayCount Gün (@pHours.ToString("0.#") Sa)</td>
+                                        <td class="tabular-nums fw-bold" style="color: #059669;">@aDayCount Gün</td>
+                                        <td class="tabular-nums fw-bold" style="color: #0F355C;">@aHours.ToString("0.#") Saat</td>
+                                        <td class="tabular-nums">@st.UsedLeaveDays Gün</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- BÖLÜM 7: SİSTEM PARAMETRELERİ (10 GÜN İZİN SINIRI), DANIŞMAN TARİHÇESİ, KURUMSAL TANIMLAR & DENETİM (Madde 5.1, 9, 11) -->
+                <div id="denetimAyarlarSection" class="row g-4 no-print">
+                    <!-- Sol: Parametrik İzin Sınırı ve Kurumsal Birim/Bölüm/Danışman Tanımlama -->
+                    <div class="col-lg-4">
+                        <div class="inst-card p-4 mb-3">
+                            <h6 class="fw-bold mb-2 pb-2 border-bottom" style="font-size: 14.5px; color: #0F172A;">
+                                <i class="bi bi-sliders text-primary me-1"></i> Parametrik İzin Sınırı Ayarı (Madde 5.1)
+                            </h6>
+                            <p class="text-muted mb-2" style="font-size: 11.5px;">
+                                Mevzuat değişikliğinde yazılım kodunu değiştirmeden izin hakkı sınırını ve uyarı eşiğini güncelleyebilirsiniz.
+                            </p>
+                            <form method="post" asp-action="UpdateSystemParameters">
+                                <div class="row g-2 mb-2">
+                                    <div class="col-6">
+                                        <label class="form-label small fw-semibold mb-1">Toplam İzin Hakkı (Gün)</label>
+                                        <input type="number" name="parametricLeaveQuota" value="@ViewBag.ParametricLeaveQuota" min="1" max="60" class="form-control form-control-inst tabular-nums" @(isDeanOrSec ? "" : "readonly") required />
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-semibold mb-1">Risk Uyarı Eşiği (Gün)</label>
+                                        <input type="number" name="warningThreshold" value="@ViewBag.LeaveWarningThreshold" min="1" max="60" class="form-control form-control-inst tabular-nums" @(isDeanOrSec ? "" : "readonly") required />
+                                    </div>
+                                </div>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" name="applyToActiveStudents" value="true" id="applyToActiveChk" checked />
+                                    <label class="form-check-label small text-muted" for="applyToActiveChk">
+                                        Aktif öğrencilerin izin sınırını da bu değere güncelle
+                                    </label>
+                                </div>
+                                @if (isDeanOrSec)
+                                {
+                                    <button type="submit" class="btn-iskur-primary w-100">Parametreyi Güncelle</button>
+                                }
+                            </form>
+                        </div>
+
+                        @if (isDeanOrSec)
+                        {
+                            <div class="inst-card p-4">
+                                <h6 class="fw-bold mb-2 pb-2 border-bottom" style="font-size: 14.5px; color: #0F172A;">
+                                    <i class="bi bi-building-add text-primary me-1"></i> Bölüm / Birim / Danışman Ekle (Madde 2.1)
+                                </h6>
+                                <form method="post" asp-action="CreateOrganizationalEntity">
+                                    <div class="mb-2">
+                                        <label class="form-label small fw-semibold mb-1">Kayıt Türü</label>
+                                        <select name="entityType" id="orgEntityType" class="form-select form-select-inst" onchange="toggleOrgAdvisorFields()">
+                                            <option value="Unit">Yeni Görev Birimi Ekle</option>
+                                            <option value="Department">Yeni Bölüm Ekle</option>
+                                            <option value="Advisor">Yeni Danışman Öğr. Elemanı Ekle</option>
+                                        </select>
+                                    </div>
+                                    <div class="mb-2">
+                                        <label class="form-label small fw-semibold mb-1">Birim / Bölüm / Danışman Adı</label>
+                                        <input type="text" name="name" maxlength="80" class="form-control form-control-inst" placeholder="Örn: Dekanlık Özel Kalem / Doç. Dr. ..." required />
+                                    </div>
+                                    <div id="orgAdvisorExtra" style="display: none;">
+                                        <div class="row g-2 mb-2">
+                                            <div class="col-5">
+                                                <input type="text" name="title" maxlength="40" class="form-control form-control-inst" placeholder="Unvan (Doç. Dr.)" />
+                                            </div>
+                                            <div class="col-7">
+                                                <input type="email" name="email" maxlength="80" class="form-control form-control-inst" placeholder="hoca@fakulte.edu.tr" />
+                                            </div>
+                                        </div>
+                                        <div class="mb-2">
+                                            <select name="departmentId" class="form-select form-select-inst">
+                                                @foreach (var d in departments)
+                                                {
+                                                    <option value="@d.DepartmentId">@d.DepartmentName</option>
+                                                }
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <button type="submit" class="btn-iskur-outline w-100">Sisteme Ekle</button>
+                                </form>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Orta: Geçmiş Danışman Atama Tarihçesi (Madde 9 Kanıtı) -->
+                    <div class="col-lg-4">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+                                <h6 class="fw-bold mb-0" style="font-size: 14.5px; color: #0F172A;">
+                                    <i class="bi bi-journal-Clock text-primary me-1"></i> Danışman Atama Tarihçesi (Madde 9)
+                                </h6>
+                                <span class="badge bg-light text-dark border">Arşiv Korumalı</span>
+                            </div>
+                            <p class="text-muted mb-2" style="font-size: 11.5px;">
+                                Öğrencinin danışmanı değiştiğinde geçmiş danışmanlık kayıtları silinmez; tarihçesiyle birlikte korunur:
+                            </p>
+                            <div class="table-responsive" style="max-height: 310px; overflow-y: auto;">
+                                <table class="table-institutional">
+                                    <thead>
+                                        <tr>
+                                            <th>Öğrenci</th>
+                                            <th>Danışman</th>
+                                            <th>Atama Tarihi</th>
+                                            <th>Durum</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var ah in allAssignmentHistory)
+                                        {
+                                            <tr>
+                                                <td class="fw-semibold" style="font-size: 12px;">@(ah.Student != null ? $"{ah.Student.FirstName} {ah.Student.LastName}" : "-")</td>
+                                                <td style="font-size: 12px;">@(ah.Advisor != null ? $"{ah.Advisor.Title} {ah.Advisor.FullName}" : "-")</td>
+                                                <td class="tabular-nums" style="font-size: 11px;">@ah.AssignedDate.ToString("dd.MM.yyyy HH:mm")</td>
+                                                <td>
+                                                    @if (ah.IsActive)
+                                                    {
+                                                        <span class="badge bg-success-subtle text-success border" style="font-size: 10px;">Aktif</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="badge bg-secondary-subtle text-secondary border" style="font-size: 10px;">Geçmiş Atama</span>
+                                                    }
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Sağ: Güvenlik Denetim Kayıtları (AuditLogs) ve Veritabanı Yedekleme / Geri Yükleme (Madde 9 & 11) -->
+                    <div class="col-lg-4">
+                        <div class="inst-card p-4 h-100">
+                            <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+                                <h6 class="fw-bold mb-0" style="font-size: 14.5px; color: #0F172A;">
+                                    <i class="bi bi-shield-check text-success me-1"></i> Denetim İzi & Yedekleme (Madde 11)
+                                </h6>
+                                @if (isDeanOrSec)
+                                {
+                                    <a href="/Admin/ExportDatabaseBackup" class="btn-iskur-outline py-1 px-2 text-decoration-none" style="font-size: 11px;">
+                                        <i class="bi bi-cloud-arrow-down-fill text-primary me-1"></i> DB Yedek İndir
+                                    </a>
+                                }
+                            </div>
+                            @if (isDeanOrSec)
+                            {
+                                <form method="post" asp-action="RestoreDatabaseBackup" enctype="multipart/form-data" class="d-flex gap-1 mb-2 pb-2 border-bottom">
+                                    <input type="file" name="backupFile" accept=".json" class="form-control form-control-sm" style="font-size: 11px;" required />
+                                    <button type="submit" class="btn-iskur-outline py-1 px-2 text-nowrap" style="font-size: 11px;">
+                                        <i class="bi bi-cloud-arrow-up-fill text-success me-1"></i> Geri Yükle
+                                    </button>
+                                </form>
+                            }
+                            <div class="d-flex flex-column gap-2" style="max-height: 275px; overflow-y: auto;">
+                                @foreach (var log in recentLogs)
+                                {
+                                    <div class="p-2 rounded" style="background-color: #F8FAFC; border: 1px solid #E2E8F0; font-size: 11.5px;">
+                                        <div class="d-flex justify-content-between align-items-center">
+                                            <strong style="color: #0F355C;">@log.Action</strong>
+                                            <span class="text-muted tabular-nums" style="font-size: 10.5px;">@log.CreatedAt.ToString("dd.MM HH:mm")</span>
+                                        </div>
+                                        <div class="text-muted mt-1" style="line-height: 1.35;">@log.Details</div>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Kurumsal Alt Bilgi (Footer) -->
+            <footer class="app-footer no-print">
+                <div>
+                    <i class="bi bi-circle-fill text-success me-1" style="font-size: 8px;"></i>
+                    <strong>SQL Server (IskurOtomasyonDB) Bağlı</strong> • Aktif Rol: @role
+                </div>
+                <div>
+                    © 2026 Teknoloji Fakültesi İŞKUR Otomasyonu — Tam Sürüm
+                </div>
+            </footer>
+        </main>
+    </div>
+
+    <!-- MODAL 1: Yeni Öğrenci Ekleme Modalı -->
+    <div class="modal fade" id="addStudentModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 8px;">
+                <div class="modal-header text-white" style="background-color: #0F355C; border-radius: 8px 8px 0 0;">
+                    <h6 class="modal-title fw-bold"><i class="bi bi-person-plus-fill me-2"></i>Yeni İŞKUR Öğrenci Kaydı Oluştur</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <form method="post" asp-action="CreateStudent">
+                    <div class="modal-body p-4">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">Ad</label>
+                                <input type="text" name="firstName" maxlength="40" oninput="formatNameOnly(this)" class="form-control form-control-inst" placeholder="Örn: Ahmet" required />
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">Soyad</label>
+                                <input type="text" name="lastName" maxlength="40" oninput="formatNameOnly(this)" class="form-control form-control-inst" placeholder="Örn: Yılmaz" required />
+                            </div>
+                            <div class="col-md-6">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <label class="form-label small fw-semibold mb-1">Öğrenci Numarası</label>
+                                    <span class="text-muted" style="font-size: 11px;">Sadece Rakam (9-12 Hane)</span>
+                                </div>
+                                <input type="text" name="studentNumber" maxlength="12" minlength="9" inputmode="numeric" oninput="formatDigitsOnly(this, 12)" class="form-control form-control-inst tabular-nums" placeholder="Örn: 223301099" required />
+                            </div>
+                            <div class="col-md-6">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <label class="form-label small fw-semibold mb-1">T.C. Kimlik No</label>
+                                    <span id="tcCounterBadge" class="badge bg-light text-secondary border tabular-nums" style="font-size: 10.5px;">0 / 11 Hane</span>
+                                </div>
+                                <input type="text" id="tcNoInput" name="tcNo" maxlength="11" minlength="11" inputmode="numeric" oninput="formatTcInput(this)" class="form-control form-control-inst tabular-nums" placeholder="11 haneli T.C. Kimlik No" required />
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small fw-semibold">Kurumsal E-Posta</label>
+                                <input type="email" name="email" maxlength="100" class="form-control form-control-inst" placeholder="ogrenci@selcuk.edu.tr" required />
+                            </div>
+                            <div class="col-md-6">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <label class="form-label small fw-semibold mb-1">Telefon Numarası</label>
+                                    <span class="text-muted tabular-nums" style="font-size: 11px;">Format: 05XX XXX XX XX</span>
+                                </div>
+                                <input type="text" name="phoneNumber" maxlength="14" minlength="14" inputmode="numeric" oninput="formatPhoneInput(this)" class="form-control form-control-inst tabular-nums" placeholder="0555 555 55 55" required />
+                            </div>
+                            <div class="col-md-12">
+                                <div class="d-flex justify-content-between align-items-center">
+                                    <label class="form-label small fw-semibold mb-1">Banka IBAN Numarası (26 Hane)</label>
+                                    <span id="ibanCounterBadge" class="badge bg-light text-secondary border tabular-nums" style="font-size: 10.5px;">TR + 24 Rakam</span>
+                                </div>
+                                <input type="text" name="iban" maxlength="32" minlength="32" inputmode="numeric" oninput="formatIbanInput(this)" class="form-control form-control-inst tabular-nums" value="TR" placeholder="TR00 0000 0000 0000 0000 0000 00" required />
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">Bölüm</label>
+                                <select name="departmentId" class="form-select form-select-inst" required>
+                                    @foreach (var dept in departments)
+                                    {
+                                        <option value="@dept.DepartmentId">@dept.DepartmentName</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">Görev Yeri (Birim)</label>
+                                <select name="unitId" class="form-select form-select-inst">
+                                    <option value="0">-- Atama Bekliyor --</option>
+                                    @foreach (var u in units)
+                                    {
+                                        <option value="@u.UnitId">@u.UnitName</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-semibold">Danışman Öğretim Elemanı</label>
+                                <select name="advisorId" class="form-select form-select-inst">
+                                    <option value="0">-- Danışman Seçiniz --</option>
+                                    @foreach (var adv in advisors)
+                                    {
+                                        <option value="@adv.AdvisorId">@adv.Title @adv.FullName</option>
+                                    }
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer bg-light">
+                        <button type="button" class="btn-iskur-outline" data-bs-dismiss="modal">İptal</button>
+                        <button type="submit" class="btn-iskur-primary"><i class="bi bi-check2-circle me-1"></i> Öğrenciyi Veritabanına Kaydet</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 2: Öğrenci Atama / Birim / Danışman Güncelleme Modalı -->
+    <div class="modal fade" id="editAssignmentModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 8px;">
+                <div class="modal-header text-white" style="background-color: #0F355C; border-radius: 8px 8px 0 0;">
+                    <h6 class="modal-title fw-bold"><i class="bi bi-pencil-square me-2"></i>Öğrenci Bölüm / Birim / Danışman Ataması</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <form method="post" asp-action="UpdateStudentAssignment">
+                    <div class="modal-body p-4">
+                        <input type="hidden" id="editStudentId" name="studentId" />
+                        <div class="mb-3">
+                            <label class="form-label small text-muted fw-semibold">Seçili Öğrenci</label>
+                            <input type="text" id="editStudentName" class="form-control form-control-inst bg-light fw-bold" readonly />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Bölüm @(isDeptChair ? "(Bölüm Başkanı Kendi Bölümü)" : "")</label>
+                            <select id="editDepartmentId" name="departmentId" class="form-select form-select-inst" required>
+                                @foreach (var dept in departments)
+                                {
+                                    <option value="@dept.DepartmentId">@dept.DepartmentName</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold">Görev Yeri / Birim (Dekanlık Ataması)</label>
+                            <select id="editUnitId" name="unitId" class="form-select form-select-inst">
+                                <option value="0">-- Atama Bekliyor --</option>
+                                @foreach (var u in units)
+                                {
+                                    <option value="@u.UnitId">@u.UnitName</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold">Danışman Öğretim Elemanı (Bölüm Başkanlığı Ataması)</label>
+                            <select id="editAdvisorId" name="advisorId" class="form-select form-select-inst">
+                                <option value="0">-- Danışman Yok --</option>
+                                @foreach (var adv in advisors)
+                                {
+                                    <option value="@adv.AdvisorId">@adv.Title @adv.FullName</option>
+                                }
+                            </select>
+                        </div>
+                    </div>
+                    <div class="modal-footer bg-light">
+                        <button type="button" class="btn-iskur-outline" data-bs-dismiss="modal">İptal</button>
+                        <button type="submit" class="btn-iskur-primary"><i class="bi bi-save me-1"></i> Değişiklikleri Kaydet</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 3: İşten / Programdan İlişik Kesme Karar Modalı (Madde 2.1 & 9) -->
+    <div class="modal fade" id="terminationModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content border-0 shadow-lg" style="border-radius: 8px;">
+                <div class="modal-header text-white" style="background-color: #991B1B; border-radius: 8px 8px 0 0;">
+                    <h6 class="modal-title fw-bold"><i class="bi bi-exclamation-octagon-fill me-2"></i>İŞKUR Programı İlişik Kesme / Durum Kararı</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <form method="post" asp-action="TerminateOrReactivateStudent">
+                    <div class="modal-body p-4">
+                        <input type="hidden" id="termStudentId" name="studentId" />
+                        <input type="hidden" id="termSetActive" name="setActive" value="false" />
+                        <div class="alert alert-warning small py-2 px-3 mb-3">
+                            <strong>Madde 9 Güvencesi:</strong> Öğrencinin programdan ilişiği kesildiğinde geçmiş çalışma planları, devam ve izin kayıtları silinmez; bitiş tarihi işlenerek arşivde korunur.
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label small text-muted fw-semibold">Öğrenci</label>
+                            <input type="text" id="termStudentName" class="form-control form-control-inst bg-light fw-bold" readonly />
+                        </div>
+                        <div class="mb-2">
+                            <label class="form-label small fw-semibold">Resmi Karar ve Gerekçe Kaydı</label>
+                            <textarea name="decisionReason" rows="3" maxlength="300" class="form-control form-control-inst" placeholder="Örn: 10 günlük yasal mazeretsiz izin/devamsızlık sınırının aşılması nedeniyle Fakülte Yönetim Kurulu kararıyla ilişiği kesilmiştir." required></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer bg-light">
+                        <button type="button" class="btn-iskur-outline" data-bs-dismiss="modal">Vazgeç</button>
+                        <button type="submit" class="btn-iskur-danger"><i class="bi bi-check2-circle me-1"></i> Kararı Onayla ve Kaydet</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        function openEditModal(studentId, fullName, deptId, unitId, advisorId) {
+            document.getElementById("editStudentId").value = studentId;
+            document.getElementById("editStudentName").value = fullName;
+            document.getElementById("editDepartmentId").value = deptId;
+            document.getElementById("editUnitId").value = unitId;
+            document.getElementById("editAdvisorId").value = advisorId;
+            var modal = new bootstrap.Modal(document.getElementById("editAssignmentModal"));
+            modal.show();
+        }
+
+        function openTerminationModal(studentId, fullName, setActive) {
+            document.getElementById("termStudentId").value = studentId;
+            document.getElementById("termStudentName").value = fullName;
+            document.getElementById("termSetActive").value = setActive ? "true" : "false";
+            var modal = new bootstrap.Modal(document.getElementById("terminationModal"));
+            modal.show();
+        }
+
+        function fillTaskForEdit(taskId, studentId, desc, dueDate, isCompleted) {
+            document.getElementById("evalTaskId").value = taskId;
+            document.getElementById("evalStudentId").value = studentId;
+            document.getElementById("evalTaskDesc").value = desc;
+            document.getElementById("evalDueDate").value = dueDate;
+            document.getElementById("evalIsCompleted").value = isCompleted ? "true" : "false";
+            document.getElementById("taskFormModeBadge").textContent = `Görev #${taskId} Düzenleniyor`;
+            document.getElementById("evalAdvisorNote").focus();
+        }
+
+        function resetTaskForm() {
+            document.getElementById("evalTaskId").value = "";
+            document.getElementById("evalTaskDesc").value = "";
+            document.getElementById("evalAdvisorNote").value = "";
+            document.getElementById("taskFormModeBadge").textContent = "Yeni Görev";
+        }
+
+        function toggleOrgAdvisorFields() {
+            const val = document.getElementById("orgEntityType").value;
+            document.getElementById("orgAdvisorExtra").style.display = (val === "Advisor") ? "block" : "none";
+        }
+
+        function updateExportCsvLink() {
+            const sel = document.getElementById("reportTypeSelect");
+            const btn = document.getElementById("exportCsvBtn");
+            if (sel && btn) {
+                const url = new URL(btn.href, window.location.origin);
+                url.searchParams.set("reportType", sel.value);
+                btn.href = url.pathname + url.search;
+            }
+        }
+
+        // Canlı 30 Saniyelik Dinamik Karekod Sayacı (Madde 6)
+        let adminQrRem = parseInt("@ViewBag.QrRemainingSeconds") || 30;
+        setInterval(function () {
+            adminQrRem--;
+            if (adminQrRem <= 0) {
+                fetch('/Student/GetLiveQrToken')
+                    .then(r => r.json())
+                    .then(data => {
+                        adminQrRem = data.remainingSeconds;
+                        const codeEl = document.getElementById("adminLiveQrCode");
+                        if (codeEl) codeEl.textContent = data.token;
+                        updateAdminQrUi();
+                    })
+                    .catch(() => { adminQrRem = 30; });
+            } else {
+                updateAdminQrUi();
+            }
+        }, 1000);
+
+        function updateAdminQrUi() {
+            const secEl = document.getElementById("adminQrSec");
+            const barEl = document.getElementById("adminQrBar");
+            if (secEl) secEl.textContent = adminQrRem;
+            if (barEl) barEl.style.width = `${Math.max((adminQrRem / 30) * 100, 3)}%`;
+        }
+
+        function formatNameOnly(input) {
+            input.value = input.value.replace(/[^a-zA-ZğüşıöçĞÜŞİÖÇ\s]/g, '').slice(0, 40);
+        }
+
+        function formatDigitsOnly(input, maxLen) {
+            input.value = input.value.replace(/\D/g, '').slice(0, maxLen);
+        }
+
+        function formatTcInput(input) {
+            let digits = input.value.replace(/\D/g, '');
+            if (digits.startsWith('0')) digits = digits.substring(1);
+            digits = digits.slice(0, 11);
+            input.value = digits;
+            const badge = document.getElementById("tcCounterBadge");
+            if (badge) {
+                badge.textContent = `${digits.length} / 11 Hane`;
+                badge.className = digits.length === 11
+                    ? "badge bg-success-subtle text-success border border-success-subtle tabular-nums"
+                    : "badge bg-light text-secondary border tabular-nums";
+            }
+        }
+
+        function formatPhoneInput(input) {
+            let digits = input.value.replace(/\D/g, '');
+            if (digits.length > 0 && digits[0] !== '0') digits = '0' + digits;
+            digits = digits.slice(0, 11);
+            let formatted = '';
+            if (digits.length > 0) formatted = digits.substring(0, 4);
+            if (digits.length > 4) formatted += ' ' + digits.substring(4, 7);
+            if (digits.length > 7) formatted += ' ' + digits.substring(7, 9);
+            if (digits.length > 9) formatted += ' ' + digits.substring(9, 11);
+            input.value = formatted;
+        }
+
+        function formatIbanInput(input) {
+            let raw = input.value.toUpperCase();
+            if (raw.startsWith('TR')) raw = raw.substring(2);
+            let digits = raw.replace(/\D/g, '').slice(0, 24);
+            let full = 'TR' + digits;
+            let groups = [];
+            for (let i = 0; i < full.length; i += 4) {
+                groups.push(full.substring(i, i + 4));
+            }
+            input.value = groups.join(' ');
+            const badge = document.getElementById("ibanCounterBadge");
+            if (badge) {
+                badge.textContent = `TR + ${digits.length} / 24 Rakam`;
+                badge.className = digits.length === 24
+                    ? "badge bg-success-subtle text-success border border-success-subtle tabular-nums"
+                    : "badge bg-light text-secondary border tabular-nums";
+            }
+        }
+    </script>
+</body>
+</html>
