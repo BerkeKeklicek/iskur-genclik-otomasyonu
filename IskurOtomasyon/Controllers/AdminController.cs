@@ -15,6 +15,48 @@ namespace IskurOtomasyon.Controllers
             _context = context;
         }
 
+        private static readonly string[] AdminRoles = { "Dekanlik", "FakulteSekreterligi", "BolumBaskani", "Danisman" };
+        private static bool IsAdminRole(string? role) => role != null && AdminRoles.Contains(role);
+        private static bool IsDeanOrSec(string? role) => role == "Dekanlik" || role == "FakulteSekreterligi";
+
+        // Rol bazlı veri erişim sınırı (Madde 2 & 11): Dekanlık/Sekreterlik tüm öğrenciler, Bölüm Başkanı kendi bölümü,
+        // Danışman yalnızca kendisine aktif olarak atanmış öğrenciler. Kapsam belirlenemezse hiçbir kayıt döndürülmez.
+        private async Task<IQueryable<Student>> ScopedStudentsAsync(string? role)
+        {
+            var q = _context.Students.AsQueryable();
+            if (IsDeanOrSec(role)) return q;
+
+            if (role == "BolumBaskani")
+            {
+                var deptId = HttpContext.Session.GetInt32("DepartmentId");
+                return deptId.HasValue ? q.Where(s => s.DepartmentId == deptId.Value) : q.Where(s => false);
+            }
+
+            if (role == "Danisman")
+            {
+                var advId = HttpContext.Session.GetInt32("AdvisorId");
+                if (!advId.HasValue) return q.Where(s => false);
+                var ids = await _context.AdvisorAssignments
+                    .Where(a => a.AdvisorId == advId.Value && a.IsActive)
+                    .Select(a => a.StudentId)
+                    .ToListAsync();
+                return q.Where(s => ids.Contains(s.StudentId));
+            }
+
+            return q.Where(s => false);
+        }
+
+        private async Task<bool> CanAccessStudentAsync(string? role, int studentId) =>
+            await (await ScopedStudentsAsync(role)).AnyAsync(s => s.StudentId == studentId);
+
+        private IActionResult Forbidden(string message)
+        {
+            TempData["AdminError"] = message;
+            return RedirectToAction("Index");
+        }
+
+        private static string CsvCell(string? value) => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
+
         // 1. Yönetim Paneli Ana Ekranı (Rol Bazlı Yetki Sınırları, Çok Kriterli Filtreleme ve Tüm Modüller)
         [HttpGet]
         public async Task<IActionResult> Index(
@@ -32,37 +74,25 @@ namespace IskurOtomasyon.Controllers
             string? search)
         {
             var role = HttpContext.Session.GetString("RoleName");
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci")
+            if (!IsAdminRole(role))
             {
                 return RedirectToAction("Login", "Account");
             }
 
-            var sessionAdvisorId = HttpContext.Session.GetInt32("AdvisorId");
+            var currentUserId = HttpContext.Session.GetInt32("UserId");
             var sessionDepartmentId = HttpContext.Session.GetInt32("DepartmentId");
 
-            // Temel öğrenci sorgusu (İlişkisel tablolarla birlikte)
-            var query = _context.Students
+            // ROL BAZLI VERİ ERİŞİM SINIRLARI (Madde 2.1, 2.2, 2.3): Danışman yalnızca kendi öğrencileri,
+            // Bölüm Başkanı yalnızca kendi bölümü, Dekanlık/Sekreterlik tüm fakülte
+            var query = (await ScopedStudentsAsync(role))
                 .Include(s => s.Department)
                 .Include(s => s.Unit)
                 .Include(s => s.User)
                 .AsQueryable();
 
-            // ROL BAZLI VERİ ERİŞİM SINIRLARI (Madde 2.1, 2.2, 2.3)
-            if (role == "Danisman" && sessionAdvisorId.HasValue)
+            if (role == "BolumBaskani" && sessionDepartmentId.HasValue)
             {
-                // Danışman öğretim elemanı yalnızca kendisine atanmış öğrencileri görüntüler (Madde 2.3)
-                var assignedStudentIds = await _context.AdvisorAssignments
-                    .Where(a => a.AdvisorId == sessionAdvisorId.Value && a.IsActive)
-                    .Select(a => a.StudentId)
-                    .ToListAsync();
-
-                query = query.Where(s => assignedStudentIds.Contains(s.StudentId));
-            }
-            else if (role == "BolumBaskani" && sessionDepartmentId.HasValue)
-            {
-                // Bölüm başkanı yalnızca kendi bölümüne atanmış İŞKUR öğrencilerini görüntüler ve yönetir (Madde 2.2)
                 departmentId = sessionDepartmentId.Value;
-                query = query.Where(s => s.DepartmentId == sessionDepartmentId.Value);
             }
 
             // ÇOK KRİTERLİ SORGULAMA VE FİLTRELEME (Madde 10)
@@ -182,12 +212,14 @@ namespace IskurOtomasyon.Controllers
             var allAssignmentHistory = await _context.AdvisorAssignments
                 .Include(a => a.Advisor)
                 .Include(a => a.Student)
+                .Where(a => visibleStudentIds.Contains(a.StudentId))
                 .OrderByDescending(a => a.AssignedDate)
                 .ToListAsync();
 
-            // Çalışma planları
+            // Çalışma planları (yalnızca yetki kapsamındaki öğrenciler)
             var workPlans = await _context.WorkPlans
                 .Include(wp => wp.Days)
+                .Where(wp => visibleStudentIds.Contains(wp.StudentId))
                 .OrderByDescending(wp => wp.Year)
                 .ThenByDescending(wp => wp.Month)
                 .ToListAsync();
@@ -227,16 +259,22 @@ namespace IskurOtomasyon.Controllers
                 .ThenByDescending(t => t.AssignedDate)
                 .ToListAsync();
 
-            // Son denetim kayıtları (AuditLog)
-            var recentLogs = await _context.AuditLogs
-                .Include(l => l.User)
+            // Son denetim kayıtları (AuditLog): kişisel veri içerdiğinden tüm kayıtlar yalnızca Dekanlık/Sekreterliğe,
+            // diğer rollere yalnızca kendi işlemleri gösterilir (Madde 11)
+            var logsQuery = _context.AuditLogs.Include(l => l.User).AsQueryable();
+            if (!IsDeanOrSec(role))
+                logsQuery = logsQuery.Where(l => l.UserId == currentUserId);
+            var recentLogs = await logsQuery
                 .OrderByDescending(l => l.CreatedAt)
                 .Take(12)
                 .ToListAsync();
 
             ViewBag.Departments = await _context.Departments.OrderBy(d => d.DepartmentName).ToListAsync();
             ViewBag.Units = await _context.Units.OrderBy(u => u.UnitName).ToListAsync();
-            ViewBag.Advisors = await _context.Advisors.Include(a => a.Department).OrderBy(a => a.FullName).ToListAsync();
+            var advisorsQuery = _context.Advisors.Include(a => a.Department).AsQueryable();
+            if (role == "BolumBaskani" && sessionDepartmentId.HasValue)
+                advisorsQuery = advisorsQuery.Where(a => a.DepartmentId == sessionDepartmentId.Value);
+            ViewBag.Advisors = await advisorsQuery.OrderBy(a => a.FullName).ToListAsync();
             ViewBag.Assignments = activeAssignments;
             ViewBag.AllAssignmentHistory = allAssignmentHistory;
             ViewBag.WorkPlans = workPlans;
@@ -246,7 +284,6 @@ namespace IskurOtomasyon.Controllers
             ViewBag.Tasks = tasks;
             ViewBag.RecentLogs = recentLogs;
 
-            ViewBag.AllStudentsForDropdown = await _context.Students.OrderBy(s => s.FirstName).ThenBy(s => s.LastName).ToListAsync();
             ViewBag.SelectedDepartmentId = departmentId;
             ViewBag.SelectedAdvisorId = advisorId;
             ViewBag.SelectedStudentId = studentId;
@@ -267,6 +304,7 @@ namespace IskurOtomasyon.Controllers
             ViewBag.QrRemainingSeconds = SystemRulesAndSecurity.GetRemainingSecondsInSlot();
             ViewBag.ParametricLeaveQuota = SystemRulesAndSecurity.ParametricLeaveEntitlement;
             ViewBag.LeaveWarningThreshold = SystemRulesAndSecurity.LeaveWarningThreshold;
+            ViewBag.AbsenceReviewThreshold = SystemRulesAndSecurity.AbsenceReviewThreshold;
 
             return View(students);
         }
@@ -277,16 +315,21 @@ namespace IskurOtomasyon.Controllers
         {
             var role = HttpContext.Session.GetString("RoleName");
             var userId = HttpContext.Session.GetInt32("UserId");
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci") return RedirectToAction("Login", "Account");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
 
             var plan = await _context.WorkPlans
                 .Include(wp => wp.Student)
                 .FirstOrDefaultAsync(wp => wp.WorkPlanId == workPlanId);
 
-            if (plan != null)
+            if (plan != null && !await CanAccessStudentAsync(role, plan.StudentId))
+                return Forbidden("Bu öğrencinin çalışma planını onaylama yetkiniz bulunmuyor.");
+
+            if (plan != null && plan.Status != "Onaylandi")
             {
+                // Onaylayan kullanıcı ve onay tarihi saklanır (Madde 4)
                 plan.Status = "Onaylandi";
-                plan.UpdatedAt = DateTime.Now;
+                plan.ApprovedByUserId = userId;
+                plan.ApprovedAt = DateTime.Now;
 
                 _context.AuditLogs.Add(new AuditLog
                 {
@@ -319,13 +362,50 @@ namespace IskurOtomasyon.Controllers
         {
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci") return RedirectToAction("Login", "Account");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
+            if (!IsDeanOrSec(role) && role != "BolumBaskani")
+                return Forbidden("Öğrenci kaydı oluşturma yetkisi Dekanlık, Fakülte Sekreterliği ve Bölüm Başkanlığına aittir.");
+
+            // Bölüm başkanı yalnızca kendi bölümüne öğrenci ekleyebilir; birim ataması Dekanlık yetkisindedir (Madde 2.1 & 2.2)
+            if (role == "BolumBaskani")
+            {
+                departmentId = HttpContext.Session.GetInt32("DepartmentId") ?? 0;
+                unitId = null;
+            }
 
             email = (email ?? "").Trim();
             tcNo = (tcNo ?? "").Replace(" ", "").Trim();
             studentNumber = (studentNumber ?? "").Trim();
             phoneNumber = (phoneNumber ?? "").Trim();
             iban = (iban ?? "").Trim();
+            if (advisorId.HasValue && advisorId.Value <= 0) advisorId = null;
+            if (unitId.HasValue && unitId.Value <= 0) unitId = null;
+
+            // Sunucu tarafı veri doğrulama (Madde 3, 9 & 11)
+            if (string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName))
+                return Forbidden("Ad ve soyad alanları zorunludur.");
+            if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
+                return Forbidden("Geçerli bir e-posta adresi giriniz.");
+            if (!SystemRulesAndSecurity.IsValidTcNo(tcNo))
+                return Forbidden("T.C. Kimlik Numarası 11 haneli olmalı, yalnızca rakam içermeli ve 0 ile başlamamalıdır.");
+            if (studentNumber.Length < 5 || !studentNumber.All(char.IsDigit))
+                return Forbidden("Öğrenci numarası yalnızca rakamlardan oluşmalıdır.");
+            if (!SystemRulesAndSecurity.IsValidPhone(phoneNumber))
+                return Forbidden("Telefon numarası 05XX XXX XX XX biçiminde 11 haneli olmalıdır.");
+            if (!SystemRulesAndSecurity.IsValidIban(iban))
+                return Forbidden("IBAN, TR ile başlayan 26 karakterlik (TR + 24 rakam) bir numara olmalıdır.");
+            if (!await _context.Departments.AnyAsync(d => d.DepartmentId == departmentId))
+                return Forbidden("Lütfen geçerli bir bölüm seçiniz.");
+            if (unitId.HasValue && !await _context.Units.AnyAsync(u => u.UnitId == unitId.Value))
+                return Forbidden("Seçilen görev birimi bulunamadı.");
+            if (advisorId.HasValue)
+            {
+                var adv = await _context.Advisors.FindAsync(advisorId.Value);
+                if (adv == null)
+                    return Forbidden("Seçilen danışman bulunamadı.");
+                if (role == "BolumBaskani" && adv.DepartmentId != departmentId)
+                    return Forbidden("Bölüm başkanı yalnızca kendi bölümündeki danışmanları atayabilir.");
+            }
 
             if (await _context.Users.AnyAsync(u => u.Email == email))
             {
@@ -370,8 +450,8 @@ namespace IskurOtomasyon.Controllers
                 {
                     UserId = newUser.UserId,
                     DepartmentId = departmentId,
-                    UnitId = unitId > 0 ? unitId : null,
-                    TcNo = tcNo.Length > 11 ? tcNo.Substring(0, 11) : tcNo,
+                    UnitId = unitId,
+                    TcNo = tcNo,
                     StudentNumber = studentNumber,
                     FirstName = (firstName ?? "").Trim(),
                     LastName = (lastName ?? "").Trim(),
@@ -396,6 +476,16 @@ namespace IskurOtomasyon.Controllers
                         IsActive = true
                     });
                 }
+
+                // Programa katılım dönemi kaydı (Madde 3 & 9)
+                _context.ProgramPeriods.Add(new ProgramPeriod
+                {
+                    StudentId = newStudent.StudentId,
+                    StartDate = newStudent.StartDate,
+                    IsActive = true,
+                    DecisionByUserId = currentUserId,
+                    CreatedAt = DateTime.Now
+                });
 
                 _context.AuditLogs.Add(new AuditLog
                 {
@@ -425,7 +515,9 @@ namespace IskurOtomasyon.Controllers
         {
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci") return RedirectToAction("Login", "Account");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
+            if (!IsDeanOrSec(role) && role != "BolumBaskani")
+                return Forbidden("Birim ve danışman atama yetkisi Dekanlık/Fakülte Sekreterliği ve Bölüm Başkanlığına aittir (Madde 2.1 & 2.2).");
 
             var student = await _context.Students.FindAsync(studentId);
             if (student == null)
@@ -433,10 +525,26 @@ namespace IskurOtomasyon.Controllers
                 TempData["AdminError"] = "Öğrenci bulunamadı.";
                 return RedirectToAction("Index");
             }
+            if (!await CanAccessStudentAsync(role, studentId))
+                return Forbidden("Bu öğrencinin atamasını değiştirme yetkiniz bulunmuyor.");
+
+            if (advisorId.HasValue && advisorId.Value <= 0) advisorId = null;
+            if (advisorId.HasValue)
+            {
+                var adv = await _context.Advisors.FindAsync(advisorId.Value);
+                if (adv == null)
+                    return Forbidden("Seçilen danışman bulunamadı.");
+                if (role == "BolumBaskani" && adv.DepartmentId != student.DepartmentId)
+                    return Forbidden("Bölüm başkanı yalnızca kendi bölümündeki danışmanları atayabilir.");
+            }
 
             // Dekanlık ve Fakülte Sekreterliği Bölüm ve Görev Birimi atamasını değiştirebilir (Madde 2.1 & 3)
-            if (role == "Dekanlik" || role == "FakulteSekreterligi")
+            if (IsDeanOrSec(role))
             {
+                if (!await _context.Departments.AnyAsync(d => d.DepartmentId == departmentId))
+                    return Forbidden("Lütfen geçerli bir bölüm seçiniz.");
+                if (unitId.HasValue && unitId.Value > 0 && !await _context.Units.AnyAsync(u => u.UnitId == unitId.Value))
+                    return Forbidden("Seçilen görev birimi bulunamadı.");
                 student.DepartmentId = departmentId;
                 student.UnitId = unitId > 0 ? unitId : null;
             }
@@ -498,7 +606,44 @@ namespace IskurOtomasyon.Controllers
                 return RedirectToAction("Index");
             }
 
-            // Madde 9: Öğrencinin programdan ayrılması durumunda geçmiş kayıtları silinmez; durumu güncellenir
+            decisionReason = (decisionReason ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(decisionReason))
+                return Forbidden("Karar gerekçesi girilmesi zorunludur.");
+            if (student.IsActive == setActive)
+                return Forbidden(setActive ? "Öğrenci zaten aktif durumda." : "Öğrencinin ilişiği zaten kesilmiş.");
+
+            // Madde 9: Öğrencinin programdan ayrılması durumunda geçmiş kayıtları silinmez; durumu güncellenir.
+            // Her katılım dönemi ProgramPeriods tablosunda ayrı kayıt olarak saklanır (Madde 3).
+            var openPeriods = await _context.ProgramPeriods.Where(p => p.StudentId == studentId && p.IsActive).ToListAsync();
+            if (setActive)
+            {
+                foreach (var p in openPeriods) { p.IsActive = false; p.EndDate ??= DateTime.Today; }
+                student.StartDate = DateTime.Today;
+                _context.ProgramPeriods.Add(new ProgramPeriod
+                {
+                    StudentId = studentId,
+                    StartDate = DateTime.Today,
+                    IsActive = true,
+                    DecisionByUserId = currentUserId,
+                    CreatedAt = DateTime.Now
+                });
+            }
+            else
+            {
+                if (!openPeriods.Any())
+                {
+                    openPeriods.Add(new ProgramPeriod { StudentId = studentId, StartDate = student.StartDate, CreatedAt = DateTime.Now });
+                    _context.ProgramPeriods.Add(openPeriods[0]);
+                }
+                foreach (var p in openPeriods)
+                {
+                    p.IsActive = false;
+                    p.EndDate = DateTime.Today;
+                    p.EndReason = decisionReason.Length > 500 ? decisionReason.Substring(0, 500) : decisionReason;
+                    p.DecisionByUserId = currentUserId;
+                }
+            }
+
             student.IsActive = setActive;
             student.EndDate = setActive ? null : DateTime.Today;
 
@@ -536,37 +681,48 @@ namespace IskurOtomasyon.Controllers
                 .Include(l => l.Student)
                 .FirstOrDefaultAsync(l => l.LeaveRequestId == leaveRequestId);
 
-            if (lr == null || lr.Student == null)
+            if (lr == null || lr.Student == null || lr.LeaveType == SystemRulesAndSecurity.AbsenceReportLeaveType)
             {
                 TempData["AdminError"] = "İzin talebi bulunamadı.";
                 return RedirectToAction("Index");
             }
 
             string prevStatus = lr.Status;
+            string newStatus = decision == "Onayla" ? "Onaylandi" : "Reddedildi";
+            if (prevStatus == newStatus)
+                return Forbidden($"Bu izin talebi zaten '{prevStatus}' durumunda.");
+
             int businessDays = SystemRulesAndSecurity.CalculateBusinessDays(lr.StartDate, lr.EndDate);
+            // Sağlık raporu istisnası: SystemSettings -> HealthReportCountsTowardQuota = 0 ise izin hakkından düşülmez (Madde 5.1)
+            bool countsTowardQuota = SystemRulesAndSecurity.CountsTowardQuota(lr.LeaveType);
+            int daysEffect = 0;
 
-            if (decision == "Onayla")
+            lr.Status = newStatus;
+            lr.ApprovedByUserId = currentUserId;
+            lr.ApprovalDate = DateTime.Now;
+
+            if (newStatus == "Onaylandi" && countsTowardQuota)
             {
-                lr.Status = "Onaylandi";
-                lr.ApprovedByUserId = currentUserId;
-                lr.ApprovalDate = DateTime.Now;
-
-                if (prevStatus != "Onaylandi")
-                {
-                    lr.Student.UsedLeaveDays += businessDays;
-                }
+                lr.Student.UsedLeaveDays += businessDays;
+                daysEffect = businessDays;
             }
-            else
+            else if (newStatus == "Reddedildi" && prevStatus == "Onaylandi" && countsTowardQuota)
             {
-                lr.Status = "Reddedildi";
-                lr.ApprovedByUserId = currentUserId;
-                lr.ApprovalDate = DateTime.Now;
-
-                if (prevStatus == "Onaylandi")
-                {
-                    lr.Student.UsedLeaveDays = Math.Max(0, lr.Student.UsedLeaveDays - businessDays);
-                }
+                lr.Student.UsedLeaveDays = Math.Max(0, lr.Student.UsedLeaveDays - businessDays);
+                daysEffect = -businessDays;
             }
+
+            // İzin hareketleri / onay geçmişi korunur (Madde 5 & 9)
+            _context.LeaveRequestHistories.Add(new LeaveRequestHistory
+            {
+                LeaveRequestId = lr.LeaveRequestId,
+                OldStatus = prevStatus,
+                NewStatus = newStatus,
+                DaysEffect = daysEffect,
+                Note = countsTowardQuota ? null : "Sağlık raporu - izin hakkından düşülmedi",
+                ChangedByUserId = currentUserId,
+                ChangedAt = DateTime.Now
+            });
 
             _context.AuditLogs.Add(new AuditLog
             {
@@ -577,7 +733,12 @@ namespace IskurOtomasyon.Controllers
             });
 
             await _context.SaveChangesAsync();
-            TempData["AdminSuccess"] = $"{lr.Student.FirstName} {lr.Student.LastName} ait {businessDays} iş günü izin talebi '{lr.Status}' olarak işlendi.";
+            string quotaNote = !countsTowardQuota
+                ? " (Sağlık raporu: izin hakkından düşülmedi.)"
+                : lr.Student.UsedLeaveDays > lr.Student.TotalLeaveEntitlement
+                    ? $" UYARI: Öğrencinin izin hakkı aşıldı ({lr.Student.UsedLeaveDays}/{lr.Student.TotalLeaveEntitlement} gün) - ilişik kesme değerlendirmesi gerekebilir."
+                    : "";
+            TempData["AdminSuccess"] = $"{lr.Student.FirstName} {lr.Student.LastName} ait {businessDays} iş günü izin talebi '{lr.Status}' olarak işlendi.{quotaNote}";
             return RedirectToAction("Index");
         }
 
@@ -587,17 +748,23 @@ namespace IskurOtomasyon.Controllers
         {
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci") return RedirectToAction("Login", "Account");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
 
             var student = await _context.Students.FindAsync(studentId);
             if (student == null) return RedirectToAction("Index");
+            if (!await CanAccessStudentAsync(role, studentId))
+                return Forbidden("Bu öğrenci için devamsızlık bildirimi oluşturma yetkiniz bulunmuyor.");
+            if (string.IsNullOrWhiteSpace(description))
+                return Forbidden("Devamsızlık açıklaması zorunludur.");
+            if (absenceDate.Date > DateTime.Today)
+                return Forbidden("İleri tarihli devamsızlık bildirimi oluşturulamaz.");
 
             var report = new LeaveRequest
             {
                 StudentId = studentId,
                 StartDate = absenceDate.Date,
                 EndDate = absenceDate.Date,
-                LeaveType = "Devamsızlık Bildirimi",
+                LeaveType = SystemRulesAndSecurity.AbsenceReportLeaveType,
                 Reason = $"[{role} Bildirimi]: {description.Trim()}",
                 Status = role == "Danisman" ? "BolumBaskaninda" : "DekanligaSevk",
                 RequestedAt = DateTime.Now,
@@ -623,11 +790,18 @@ namespace IskurOtomasyon.Controllers
         {
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci") return RedirectToAction("Login", "Account");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
+            if (role != "BolumBaskani" && !IsDeanOrSec(role))
+                return Forbidden("Devamsızlık bildirimini Dekanlığa sevk etme yetkisi Bölüm Başkanlığına aittir (Madde 2.2).");
 
             var report = await _context.LeaveRequests
                 .Include(l => l.Student)
-                .FirstOrDefaultAsync(l => l.LeaveRequestId == leaveRequestId);
+                .FirstOrDefaultAsync(l => l.LeaveRequestId == leaveRequestId
+                                          && l.LeaveType == SystemRulesAndSecurity.AbsenceReportLeaveType
+                                          && l.Status == "BolumBaskaninda");
+
+            if (report != null && !await CanAccessStudentAsync(role, report.StudentId))
+                return Forbidden("Bu bildirimi sevk etme yetkiniz bulunmuyor.");
 
             if (report != null)
             {
@@ -666,24 +840,38 @@ namespace IskurOtomasyon.Controllers
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
             var sessionAdvisorId = HttpContext.Session.GetInt32("AdvisorId");
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci") return RedirectToAction("Login", "Account");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
+
+            TaskItem? existingTask = null;
+            if (taskId.HasValue && taskId.Value > 0)
+            {
+                existingTask = await _context.Tasks.FindAsync(taskId.Value);
+                if (existingTask == null) return Forbidden("Görev bulunamadı.");
+                studentId = existingTask.StudentId; // Güncellemede görev başka öğrenciye taşınamaz
+            }
 
             var student = await _context.Students.FindAsync(studentId);
             if (student == null) return RedirectToAction("Index");
+            if (!await CanAccessStudentAsync(role, studentId))
+                return Forbidden("Bu öğrenci için görev atama / değerlendirme yetkiniz bulunmuyor.");
 
-            // Öğrencinin aktif danışmanını bul
-            var activeAdv = await _context.AdvisorAssignments
-                .FirstOrDefaultAsync(a => a.StudentId == studentId && a.IsActive);
-            int resolvedAdvisorId = sessionAdvisorId ?? activeAdv?.AdvisorId ?? 1;
-
-            if (taskId.HasValue && taskId.Value > 0)
+            if (existingTask != null)
             {
                 // Mevcut görevi ve değerlendirmeyi güncelle (Önceki değerlendirmeler tarih bilgisiyle korunur - Madde 8)
-                var existingTask = await _context.Tasks.FindAsync(taskId.Value);
-                if (existingTask != null)
                 {
+                    bool statusChanged = existingTask.IsCompleted != isCompleted;
+                    if (isCompleted && !existingTask.IsCompleted)
+                        existingTask.CompletedDate = DateTime.Today;
+                    else if (!isCompleted)
+                        existingTask.CompletedDate = null;
                     existingTask.IsCompleted = isCompleted;
-                    existingTask.CompletedDate = isCompleted ? DateTime.Today : null;
+
+                    // Durum değişikliği de tarihçeye işlenir (Madde 8: önceki değerlendirmeler ve değişiklikler korunmalı)
+                    if (statusChanged)
+                    {
+                        string statusText = isCompleted ? "Durum: Tamamlandı olarak işaretlendi." : "Durum: Tamamlanmadı olarak işaretlendi.";
+                        advisorNote = string.IsNullOrWhiteSpace(advisorNote) ? statusText : $"{advisorNote.Trim()} ({statusText})";
+                    }
 
                     if (!string.IsNullOrWhiteSpace(advisorNote))
                     {
@@ -696,12 +884,22 @@ namespace IskurOtomasyon.Controllers
             }
             else
             {
+                if (string.IsNullOrWhiteSpace(taskDescription))
+                    return Forbidden("Görev açıklaması zorunludur.");
+
+                // Görev, işlemi yapan danışmana; danışman dışı roller için öğrencinin aktif danışmanına bağlanır
+                var activeAdv = await _context.AdvisorAssignments
+                    .FirstOrDefaultAsync(a => a.StudentId == studentId && a.IsActive);
+                int? resolvedAdvisorId = role == "Danisman" ? sessionAdvisorId : activeAdv?.AdvisorId;
+                if (!resolvedAdvisorId.HasValue)
+                    return Forbidden("Öğrencinin aktif bir danışmanı bulunmadığı için görev atanamadı. Önce danışman ataması yapınız.");
+
                 // Yeni görev tanımla
                 var newTask = new TaskItem
                 {
                     StudentId = studentId,
-                    AdvisorId = resolvedAdvisorId,
-                    TaskDescription = (taskDescription ?? "").Trim(),
+                    AdvisorId = resolvedAdvisorId.Value,
+                    TaskDescription = taskDescription.Trim(),
                     AssignedDate = DateTime.Today,
                     DueDate = dueDate.Date,
                     IsCompleted = isCompleted,
@@ -734,10 +932,19 @@ namespace IskurOtomasyon.Controllers
         {
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci") return RedirectToAction("Login", "Account");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
 
             var student = await _context.Students.FindAsync(studentId);
             if (student == null) return RedirectToAction("Index");
+            if (!await CanAccessStudentAsync(role, studentId))
+                return Forbidden("Bu öğrencinin devam kaydını düzeltme yetkiniz bulunmuyor.");
+
+            correctionReason = (correctionReason ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(correctionReason))
+                return Forbidden("Düzeltme nedeni girilmesi zorunludur (Madde 6).");
+            if (correctionReason.Length > 300) correctionReason = correctionReason.Substring(0, 300);
+            if (attendanceDate.Date > DateTime.Today)
+                return Forbidden("İleri tarihli devam kaydı girilemez.");
 
             if (!TimeSpan.TryParse(checkInTime, out TimeSpan parsedTime))
             {
@@ -747,11 +954,22 @@ namespace IskurOtomasyon.Controllers
             var existingAtt = await _context.Attendances
                 .FirstOrDefaultAsync(a => a.StudentId == studentId && a.AttendanceDate == attendanceDate.Date);
 
+            // Devam kaydını o günün plan günüyle ilişkilendir (Madde 6)
+            var plannedDay = await _context.WorkPlanDays
+                .Include(d => d.WorkPlan)
+                .FirstOrDefaultAsync(d => d.WorkDate == attendanceDate.Date && d.WorkPlan != null && d.WorkPlan.StudentId == studentId);
+
             if (existingAtt != null)
             {
+                // Düzeltme nedeni, düzeltmeyi yapan kullanıcı, tarih ve ilk giriş saati saklanır (Madde 6)
+                existingAtt.OriginalCheckInTime ??= existingAtt.CheckInTime;
                 existingAtt.CheckInTime = parsedTime;
-                existingAtt.VerificationMethod = $"Düzeltme ({role}): {correctionReason.Trim()}";
-                existingAtt.RecordedByUserId = currentUserId;
+                existingAtt.VerificationMethod = $"Düzeltme ({role}): {correctionReason}";
+                existingAtt.IsCorrected = true;
+                existingAtt.CorrectionReason = correctionReason;
+                existingAtt.CorrectedByUserId = currentUserId;
+                existingAtt.CorrectedAt = DateTime.Now;
+                existingAtt.WorkPlanDayId ??= plannedDay?.WorkPlanDayId;
             }
             else
             {
@@ -760,8 +978,13 @@ namespace IskurOtomasyon.Controllers
                     StudentId = studentId,
                     AttendanceDate = attendanceDate.Date,
                     CheckInTime = parsedTime,
-                    VerificationMethod = $"Yetkili Girişi ({role}): {correctionReason.Trim()}",
-                    RecordedByUserId = currentUserId
+                    VerificationMethod = $"Yetkili Girişi ({role}): {correctionReason}",
+                    RecordedByUserId = currentUserId,
+                    WorkPlanDayId = plannedDay?.WorkPlanDayId,
+                    IsCorrected = true,
+                    CorrectionReason = correctionReason,
+                    CorrectedByUserId = currentUserId,
+                    CorrectedAt = DateTime.Now
                 });
             }
 
@@ -769,7 +992,7 @@ namespace IskurOtomasyon.Controllers
             {
                 UserId = currentUserId,
                 Action = "Devam Kaydı Düzeltme / Manuel İşlem",
-                Details = $"{student.FirstName} {student.LastName} ({attendanceDate:dd.MM.yyyy} {parsedTime:hh\\:mm}) devam kaydı düzeltildi. Neden: {correctionReason.Trim()}",
+                Details = $"{student.FirstName} {student.LastName} ({attendanceDate:dd.MM.yyyy} {parsedTime:hh\\:mm}) devam kaydı düzeltildi. Neden: {correctionReason}",
                 CreatedAt = DateTime.Now
             });
 
@@ -796,8 +1019,18 @@ namespace IskurOtomasyon.Controllers
                 return RedirectToAction("Index");
             }
 
+            if (warningThreshold < 1)
+            {
+                TempData["AdminError"] = "Uyarı eşiği en az 1 gün olmalıdır.";
+                return RedirectToAction("Index");
+            }
+
             SystemRulesAndSecurity.ParametricLeaveEntitlement = parametricLeaveQuota;
             SystemRulesAndSecurity.LeaveWarningThreshold = Math.Min(warningThreshold, parametricLeaveQuota);
+
+            // Parametreler veritabanına (SystemSettings) kaydedilir; uygulama yeniden başlatıldığında da korunur (Madde 5.1)
+            await SystemRulesAndSecurity.SaveSettingAsync(_context, "LeaveQuota", parametricLeaveQuota.ToString(), currentUserId);
+            await SystemRulesAndSecurity.SaveSettingAsync(_context, "LeaveWarningThreshold", SystemRulesAndSecurity.LeaveWarningThreshold.ToString(), currentUserId);
 
             if (applyToActiveStudents)
             {
@@ -838,20 +1071,36 @@ namespace IskurOtomasyon.Controllers
                 return RedirectToAction("Index");
             }
 
-            if (entityType == "Department" && !string.IsNullOrWhiteSpace(name))
+            if (string.IsNullOrWhiteSpace(name))
+                return Forbidden("Ad alanı zorunludur.");
+            name = name.Trim();
+
+            if (entityType == "Department")
             {
-                _context.Departments.Add(new Department { DepartmentName = name.Trim() });
-                TempData["AdminSuccess"] = $"'{name.Trim()}' bölümü sisteme eklendi.";
+                if (await _context.Departments.AnyAsync(d => d.DepartmentName == name))
+                    return Forbidden($"'{name}' adlı bölüm zaten tanımlı.");
+                _context.Departments.Add(new Department { DepartmentName = name });
+                TempData["AdminSuccess"] = $"'{name}' bölümü sisteme eklendi.";
             }
-            else if (entityType == "Unit" && !string.IsNullOrWhiteSpace(name))
+            else if (entityType == "Unit")
             {
-                _context.Units.Add(new Unit { UnitName = name.Trim() });
-                TempData["AdminSuccess"] = $"'{name.Trim()}' görev birimi sisteme eklendi.";
+                if (await _context.Units.AnyAsync(u => u.UnitName == name))
+                    return Forbidden($"'{name}' adlı görev birimi zaten tanımlı.");
+                _context.Units.Add(new Unit { UnitName = name });
+                TempData["AdminSuccess"] = $"'{name}' görev birimi sisteme eklendi.";
             }
-            else if (entityType == "Advisor" && !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(email))
+            else if (entityType == "Advisor")
             {
+                if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
+                    return Forbidden("Danışman için geçerli bir e-posta adresi giriniz.");
+                if (await _context.Users.AnyAsync(u => u.Email == email.Trim()))
+                    return Forbidden("Bu e-posta adresiyle kayıtlı bir kullanıcı zaten mevcut!");
+                if (!departmentId.HasValue || !await _context.Departments.AnyAsync(d => d.DepartmentId == departmentId.Value))
+                    return Forbidden("Danışman için geçerli bir bölüm seçiniz.");
+
                 var danismanRole = await _context.Roles.FirstOrDefaultAsync(r => r.RoleName == "Danisman");
-                if (danismanRole != null && !await _context.Users.AnyAsync(u => u.Email == email.Trim()))
+                if (danismanRole == null)
+                    return Forbidden("Danışman rolü veritabanında bulunamadı.");
                 {
                     var u = new User
                     {
@@ -867,12 +1116,16 @@ namespace IskurOtomasyon.Controllers
                     _context.Advisors.Add(new Advisor
                     {
                         UserId = u.UserId,
-                        DepartmentId = departmentId ?? 1,
+                        DepartmentId = departmentId.Value,
                         Title = string.IsNullOrWhiteSpace(title) ? "Dr. Öğr. Üyesi" : title.Trim(),
                         FullName = name.Trim()
                     });
-                    TempData["AdminSuccess"] = $"{title} {name.Trim()} danışman öğretim elemanı olarak eklendi (Şifre: 123456).";
+                    TempData["AdminSuccess"] = $"{title} {name} danışman öğretim elemanı olarak eklendi (Şifre: 123456).";
                 }
+            }
+            else
+            {
+                return Forbidden("Geçersiz kayıt türü.");
             }
 
             _context.AuditLogs.Add(new AuditLog
@@ -900,10 +1153,8 @@ namespace IskurOtomasyon.Controllers
         {
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
-            var sessionDepartmentId = HttpContext.Session.GetInt32("DepartmentId");
-            var sessionAdvisorId = HttpContext.Session.GetInt32("AdvisorId");
 
-            if (string.IsNullOrEmpty(role) || role == "Ogrenci")
+            if (!IsAdminRole(role))
             {
                 return RedirectToAction("Login", "Account");
             }
@@ -925,25 +1176,16 @@ namespace IskurOtomasyon.Controllers
             };
             string selectedReportTitle = reportTitles.TryGetValue(rType, out var rt) ? rt : reportTitles[1];
 
-            var query = _context.Students
+            // Rol bazlı kapsam (Madde 2 & 11): kişisel veri içeren dışa aktarım yalnızca yetki kapsamındaki öğrencileri içerir
+            var query = (await ScopedStudentsAsync(role))
                 .Include(s => s.Department)
                 .Include(s => s.Unit)
                 .AsQueryable();
 
-            if (role == "BolumBaskani" && sessionDepartmentId.HasValue)
-                query = query.Where(s => s.DepartmentId == sessionDepartmentId.Value);
-            else if (departmentId.HasValue && departmentId.Value > 0)
+            if (departmentId.HasValue && departmentId.Value > 0)
                 query = query.Where(s => s.DepartmentId == departmentId.Value);
 
-            if (role == "Danisman" && sessionAdvisorId.HasValue)
-            {
-                var advStIds = await _context.AdvisorAssignments
-                    .Where(a => a.AdvisorId == sessionAdvisorId.Value && a.IsActive)
-                    .Select(a => a.StudentId)
-                    .ToListAsync();
-                query = query.Where(s => advStIds.Contains(s.StudentId));
-            }
-            else if (advisorId.HasValue && advisorId.Value > 0)
+            if (role != "Danisman" && advisorId.HasValue && advisorId.Value > 0)
             {
                 var advStIds = await _context.AdvisorAssignments
                     .Where(a => a.AdvisorId == advisorId.Value && a.IsActive)
@@ -968,18 +1210,28 @@ namespace IskurOtomasyon.Controllers
             }
             else if (rType == 11)
             {
-                query = query.Where(s => s.UsedLeaveDays >= s.TotalLeaveEntitlement || !s.IsActive);
+                // İzin hakkını aşan, devamsızlık bildirimi eşiğe ulaşan veya pasif öğrenciler (Madde 2.1 & 7)
+                int absThreshold = SystemRulesAndSecurity.AbsenceReviewThreshold;
+                var absenceRiskIds = await _context.LeaveRequests
+                    .Where(l => l.LeaveType == SystemRulesAndSecurity.AbsenceReportLeaveType)
+                    .GroupBy(l => l.StudentId)
+                    .Where(g => g.Count() >= absThreshold)
+                    .Select(g => g.Key)
+                    .ToListAsync();
+                query = query.Where(s => s.UsedLeaveDays >= s.TotalLeaveEntitlement || !s.IsActive || absenceRiskIds.Contains(s.StudentId));
             }
 
             var students = await query.OrderBy(s => s.DepartmentId).ThenBy(s => s.FirstName).ToListAsync();
-            var assignments = await _context.AdvisorAssignments.Include(a => a.Advisor).Where(a => a.IsActive).ToListAsync();
-            var plans = await _context.WorkPlans.Include(wp => wp.Days).ToListAsync();
-            var attendances = await _context.Attendances.ToListAsync();
-            var tasks = await _context.Tasks.ToListAsync();
+            var reportStudentIds = students.Select(s => s.StudentId).ToList();
+            var assignments = await _context.AdvisorAssignments.Include(a => a.Advisor).Where(a => a.IsActive && reportStudentIds.Contains(a.StudentId)).ToListAsync();
+            var plans = await _context.WorkPlans.Include(wp => wp.Days).Where(wp => reportStudentIds.Contains(wp.StudentId)).ToListAsync();
+            var attendances = await _context.Attendances.Where(a => reportStudentIds.Contains(a.StudentId)).ToListAsync();
+            var tasks = await _context.Tasks.Where(t => reportStudentIds.Contains(t.StudentId)).ToListAsync();
+            var leaves = await _context.LeaveRequests.Where(l => reportStudentIds.Contains(l.StudentId)).ToListAsync();
 
             var sb = new StringBuilder();
             // Rapor Başlığı ve Madde 2.1 & 7'de zorunlu kılınan tüm sütunlar:
-            sb.AppendLine("Rapor Turu;T.C. Kimlik No;Ogrenci No;Ad Soyad;IBAN;Bolum;Calistigi Birim;Danisman Ogretim Elemani;Ilgili Yil ve Ay;Planlanan Calisma Gunleri;Gerceklesen Calisma Gunu (QR);Toplam Planlanan Saat;Toplam Gerceklesen Saat;Kullanilan Izin Gunu;Kalan Izin Hakki;Tamamlanan Gorev Sayisi;Program Durumu");
+            sb.AppendLine("Rapor Turu;T.C. Kimlik No;Ogrenci No;Ad Soyad;IBAN;Bolum;Calistigi Birim;Danisman Ogretim Elemani;Ilgili Yil ve Ay;Planlanan Calisma Gunleri;Gerceklesen Calisma Gunu (QR);Toplam Planlanan Saat;Toplam Gerceklesen Saat;Kullanilan Izin Gunu;Kalan Izin Hakki;Tamamlanan Gorev Sayisi;Program Durumu;Donemdeki Izinli Gun Sayisi;Devamsizlik Bildirimi Sayisi");
 
             string periodLabel = (year.HasValue && year.Value > 0 ? year.Value.ToString() : "Tum Yillar")
                 + "/" + (month.HasValue && month.Value > 0 && rType != 4 ? month.Value.ToString("00") : "Tum Aylar");
@@ -993,7 +1245,7 @@ namespace IskurOtomasyon.Controllers
 
                 var plannedDaysList = stPlans.SelectMany(p => p.Days).OrderBy(d => d.WorkDate).ToList();
                 int plannedDayCount = plannedDaysList.Count;
-                double plannedHours = plannedDaysList.Sum(d => d.IsHalfDay ? 3.75 : 7.5);
+                double plannedHours = plannedDaysList.Sum(d => SystemRulesAndSecurity.HoursForPlanDay(d));
                 string plannedDatesStr = plannedDaysList.Any()
                     ? string.Join(", ", plannedDaysList.Select(d => d.WorkDate.ToString("dd.MM.yyyy")))
                     : "Plan Yok";
@@ -1002,30 +1254,40 @@ namespace IskurOtomasyon.Controllers
                 if (year.HasValue && year.Value > 0) stAtt = stAtt.Where(a => a.AttendanceDate.Year == year.Value);
                 if (month.HasValue && month.Value > 0 && rType != 4) stAtt = stAtt.Where(a => a.AttendanceDate.Month == month.Value);
 
-                int actualDayCount = stAtt.Count();
-                double actualHours = actualDayCount * 7.5;
+                var stAttList = stAtt.ToList();
+                int actualDayCount = stAttList.Count;
+                // Gerçekleşen saat, devam edilen günün plan türüne göre (tam/yarım gün) hesaplanır
+                double actualHours = SystemRulesAndSecurity.CalculateActualHours(stAttList, plans.Where(p => p.StudentId == st.StudentId));
                 int completedTasks = tasks.Count(t => t.StudentId == st.StudentId && t.IsCompleted);
                 int totalTasks = tasks.Count(t => t.StudentId == st.StudentId);
+                var stLeaves = leaves.Where(l => l.StudentId == st.StudentId).ToList();
+                int leaveDaysInPeriod = SystemRulesAndSecurity.CountApprovedLeaveDaysInPeriod(stLeaves, year, rType != 4 ? month : null);
+                int absenceCount = stLeaves.Count(l => l.LeaveType == SystemRulesAndSecurity.AbsenceReportLeaveType
+                    && (!(year > 0) || l.StartDate.Year == year)
+                    && (rType == 4 || !(month > 0) || l.StartDate.Month == month));
 
-                sb.AppendLine(
-                    $"\"{selectedReportTitle}\";" +
-                    $"\"{st.TcNo}\";" +
-                    $"\"{st.StudentNumber}\";" +
-                    $"\"{st.FirstName} {st.LastName}\";" +
-                    $"\"{st.Iban}\";" +
-                    $"\"{st.Department?.DepartmentName ?? "-"}\";" +
-                    $"\"{st.Unit?.UnitName ?? "Atanmadi"}\";" +
-                    $"\"{(adv != null ? $"{adv.Title} {adv.FullName}" : "Atanmadi")}\";" +
-                    $"\"{periodLabel}\";" +
-                    $"\"{plannedDayCount} Gun ({plannedDatesStr})\";" +
-                    $"\"{actualDayCount} Gun\";" +
-                    $"\"{plannedHours:0.##} Saat\";" +
-                    $"\"{actualHours:0.##} Saat\";" +
-                    $"\"{st.UsedLeaveDays} Gun\";" +
-                    $"\"{st.TotalLeaveEntitlement - st.UsedLeaveDays} Gun\";" +
-                    $"\"{completedTasks}/{totalTasks}\";" +
-                    $"\"{(st.IsActive ? "Aktif" : "Pasif / Ilisik Kesildi")}\""
-                );
+                sb.AppendLine(string.Join(";", new[]
+                {
+                    CsvCell(selectedReportTitle),
+                    CsvCell(st.TcNo),
+                    CsvCell(st.StudentNumber),
+                    CsvCell($"{st.FirstName} {st.LastName}"),
+                    CsvCell(st.Iban),
+                    CsvCell(st.Department?.DepartmentName ?? "-"),
+                    CsvCell(st.Unit?.UnitName ?? "Atanmadi"),
+                    CsvCell(adv != null ? $"{adv.Title} {adv.FullName}" : "Atanmadi"),
+                    CsvCell(periodLabel),
+                    CsvCell($"{plannedDayCount} Gun ({plannedDatesStr})"),
+                    CsvCell($"{actualDayCount} Gun"),
+                    CsvCell($"{plannedHours:0.##} Saat"),
+                    CsvCell($"{actualHours:0.##} Saat"),
+                    CsvCell($"{st.UsedLeaveDays} Gun"),
+                    CsvCell($"{st.TotalLeaveEntitlement - st.UsedLeaveDays} Gun"),
+                    CsvCell($"{completedTasks}/{totalTasks}"),
+                    CsvCell(st.IsActive ? "Aktif" : "Pasif / Ilisik Kesildi"),
+                    CsvCell($"{leaveDaysInPeriod} Gun"),
+                    CsvCell(absenceCount.ToString())
+                }));
             }
 
             _context.AuditLogs.Add(new AuditLog
@@ -1046,6 +1308,21 @@ namespace IskurOtomasyon.Controllers
 
             string fileName = $"ISKUR_Rapor_Tip{rType}_{DateTime.Now:yyyyMMdd_HHmm}.csv";
             return File(fullBytes, "text/csv; charset=utf-8", fileName);
+        }
+
+        // Canlı 30 Saniyelik Karekod Anahtarı JSON Servisi - yalnızca yetkili kullanıcıların terminal ekranı için (Madde 6)
+        [HttpGet]
+        public IActionResult GetLiveQrToken()
+        {
+            var role = HttpContext.Session.GetString("RoleName");
+            if (!IsAdminRole(role)) return Unauthorized();
+
+            return Json(new
+            {
+                token = SystemRulesAndSecurity.GetDynamicQrToken(),
+                remainingSeconds = SystemRulesAndSecurity.GetRemainingSecondsInSlot(),
+                serverTime = DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss")
+            });
         }
 
         // 13. Veritabanı Yedekleme ve Kurtarma Paketi İndirme (Madde 9 & 11)
@@ -1112,7 +1389,17 @@ namespace IskurOtomasyon.Controllers
 
             using var reader = new StreamReader(backupFile.OpenReadStream(), Encoding.UTF8);
             string jsonContent = await reader.ReadToEndAsync();
-            using var doc = JsonDocument.Parse(jsonContent);
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(jsonContent);
+            }
+            catch (JsonException)
+            {
+                TempData["AdminError"] = "Yüklenen dosya geçerli bir JSON yedek dosyası değil.";
+                return RedirectToAction("Index");
+            }
+            using var _ = doc;
 
             if (!doc.RootElement.TryGetProperty("DatabaseName", out var dbNameProp) || dbNameProp.GetString() != "IskurOtomasyonDB")
             {
@@ -1120,19 +1407,40 @@ namespace IskurOtomasyon.Controllers
                 return RedirectToAction("Index");
             }
 
-            int studentCount = doc.RootElement.TryGetProperty("Students", out var stArr) ? stArr.GetArrayLength() : 0;
-            int planCount = doc.RootElement.TryGetProperty("WorkPlans", out var wpArr) ? wpArr.GetArrayLength() : 0;
+            int CountOf(string prop) =>
+                doc.RootElement.TryGetProperty(prop, out var arr) && arr.ValueKind == JsonValueKind.Array ? arr.GetArrayLength() : 0;
+            int studentCount = CountOf("Students");
+            int planCount = CountOf("WorkPlans");
+            int attendanceCount = CountOf("Attendances");
+            int leaveCount = CountOf("LeaveRequests");
+
+            // Yedekteki kayıtların mevcut veritabanında karşılığı olup olmadığı kontrol edilir (bütünlük doğrulaması).
+            // Not: Bu işlem veritabanının üzerine yazmaz; tam geri yükleme SQL Server RESTORE ile yapılır (README).
+            int missingStudents = 0;
+            if (doc.RootElement.TryGetProperty("Students", out var stArr) && stArr.ValueKind == JsonValueKind.Array)
+            {
+                var existingIds = (await _context.Students.Select(s => s.StudentId).ToListAsync()).ToHashSet();
+                foreach (var st in stArr.EnumerateArray())
+                {
+                    if (st.TryGetProperty("StudentId", out var idProp) && idProp.TryGetInt32(out int sid) && !existingIds.Contains(sid))
+                        missingStudents++;
+                }
+            }
 
             _context.AuditLogs.Add(new AuditLog
             {
                 UserId = currentUserId,
-                Action = "Veritabanı Geri Yükleme / Bütünlük Doğrulama",
-                Details = $"'{backupFile.FileName}' yedek paketi ({studentCount} öğrenci, {planCount} çalışma planı) doğrulandı ve sistem kayıtlarıyla eşleştirildi.",
+                Action = "Veritabanı Yedeği Bütünlük Doğrulama",
+                Details = $"'{backupFile.FileName}' yedek paketi doğrulandı ({studentCount} öğrenci, {planCount} çalışma planı, {attendanceCount} devam, {leaveCount} izin kaydı; mevcut veritabanında bulunmayan öğrenci: {missingStudents}).",
                 CreatedAt = DateTime.Now
             });
             await _context.SaveChangesAsync();
 
-            TempData["AdminSuccess"] = $"Veritabanı yedek paketi ({backupFile.FileName} — {studentCount} Öğrenci, {planCount} Çalışma Planı) başarıyla doğrulandı ve geri yükleme eşleştirmesi tamamlandı.";
+            TempData["AdminSuccess"] = $"Yedek paketi doğrulandı ({backupFile.FileName} — {studentCount} öğrenci, {planCount} çalışma planı, {attendanceCount} devam, {leaveCount} izin kaydı). "
+                + (missingStudents == 0
+                    ? "Yedekteki tüm öğrenci kayıtları mevcut veritabanında bulunuyor."
+                    : $"Yedekteki {missingStudents} öğrenci kaydı mevcut veritabanında bulunmuyor.")
+                + " (Bu işlem mevcut verilerin üzerine yazmaz; tam geri yükleme için SQL Server RESTORE kullanılır.)";
             return RedirectToAction("Index");
         }
     }

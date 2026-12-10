@@ -45,11 +45,40 @@ namespace IskurOtomasyon.Controllers
                 .Include(u => u.Role)
                 .FirstOrDefaultAsync(u => u.Email == cleanEmail && u.IsActive);
 
+            // Hesap kilitleme: art arda hatalı girişlerde hesap geçici olarak kilitlenir (Madde 11)
+            if (user != null && user.LockoutUntil.HasValue && user.LockoutUntil.Value > DateTime.Now)
+            {
+                int kalanDk = (int)Math.Ceiling((user.LockoutUntil.Value - DateTime.Now).TotalMinutes);
+                ViewBag.Error = $"Çok sayıda hatalı giriş denemesi nedeniyle hesabınız geçici olarak kilitlendi. Lütfen {kalanDk} dakika sonra tekrar deneyiniz.";
+                return View();
+            }
+
             if (user == null || user.Role == null || !SystemRulesAndSecurity.VerifyPassword(password, user.PasswordHash))
             {
+                if (user != null)
+                {
+                    user.FailedLoginCount++;
+                    if (user.FailedLoginCount >= SystemRulesAndSecurity.MaxFailedLogins)
+                    {
+                        user.LockoutUntil = DateTime.Now.AddMinutes(SystemRulesAndSecurity.LockoutMinutes);
+                        user.FailedLoginCount = 0;
+                        _context.AuditLogs.Add(new AuditLog
+                        {
+                            UserId = user.UserId,
+                            Action = "Hesap Kilitleme",
+                            Details = $"{user.Email} hesabı art arda {SystemRulesAndSecurity.MaxFailedLogins} hatalı giriş denemesi nedeniyle {SystemRulesAndSecurity.LockoutMinutes} dakika kilitlendi.",
+                            CreatedAt = DateTime.Now
+                        });
+                    }
+                    await _context.SaveChangesAsync();
+                }
                 ViewBag.Error = "Geçersiz kurumsal e-posta veya şifre!";
                 return View();
             }
+
+            user.FailedLoginCount = 0;
+            user.LockoutUntil = null;
+            user.LastLoginAt = DateTime.Now;
 
             // Eğer veritabanında parola henüz SHA-256 özetine dönüştürülmemişse otomatik SHA-256 olarak güncelle (Madde 11)
             string sha256Hash = SystemRulesAndSecurity.ComputeSha256(password);
@@ -77,17 +106,20 @@ namespace IskurOtomasyon.Controllers
             if (user.Role.RoleName == "Ogrenci")
             {
                 var student = await _context.Students.FirstOrDefaultAsync(s => s.UserId == user.UserId);
-                if (student != null)
+                if (student == null)
                 {
-                    if (!student.IsActive)
-                    {
-                        HttpContext.Session.Clear();
-                        ViewBag.Error = "İŞKUR program kaydınız pasif durumdadır (İlişik kesilmiş veya dönem sona ermiştir). Lütfen Fakülte Sekreterliği ile iletişime geçiniz.";
-                        return View();
-                    }
-                    HttpContext.Session.SetInt32("StudentId", student.StudentId);
-                    HttpContext.Session.SetString("StudentName", $"{student.FirstName} {student.LastName}");
+                    HttpContext.Session.Clear();
+                    ViewBag.Error = "Bu kullanıcıya bağlı öğrenci kaydı bulunamadı. Lütfen Fakülte Sekreterliği ile iletişime geçiniz.";
+                    return View();
                 }
+                if (!student.IsActive)
+                {
+                    HttpContext.Session.Clear();
+                    ViewBag.Error = "İŞKUR program kaydınız pasif durumdadır (İlişik kesilmiş veya dönem sona ermiştir). Lütfen Fakülte Sekreterliği ile iletişime geçiniz.";
+                    return View();
+                }
+                HttpContext.Session.SetInt32("StudentId", student.StudentId);
+                HttpContext.Session.SetString("StudentName", $"{student.FirstName} {student.LastName}");
                 return RedirectToAction("Index", "Student");
             }
             else
@@ -103,10 +135,21 @@ namespace IskurOtomasyon.Controllers
                 }
                 else if (user.Role.RoleName == "BolumBaskani")
                 {
-                    // Bölüm Başkanı kendi bölümündeki öğrencileri yönetir (Varsayılan: Bilgisayar Mühendisliği = 1)
-                    var advisorDept = await _context.Advisors.FirstOrDefaultAsync(a => a.UserId == user.UserId);
-                    int deptId = advisorDept?.DepartmentId ?? 1;
-                    HttpContext.Session.SetInt32("DepartmentId", deptId);
+                    // Bölüm Başkanı kendi bölümündeki öğrencileri yönetir (Madde 2.2).
+                    // Bölüm bilgisi Users.DepartmentId alanından, yoksa (başkan aynı zamanda danışmansa) Advisors kaydından alınır.
+                    int? deptId = user.DepartmentId;
+                    if (!deptId.HasValue)
+                    {
+                        var advisorDept = await _context.Advisors.FirstOrDefaultAsync(a => a.UserId == user.UserId);
+                        deptId = advisorDept?.DepartmentId;
+                    }
+                    if (!deptId.HasValue)
+                    {
+                        HttpContext.Session.Clear();
+                        ViewBag.Error = "Bölüm başkanı hesabınıza bağlı bir bölüm tanımlı değil. Lütfen Dekanlık ile iletişime geçiniz.";
+                        return View();
+                    }
+                    HttpContext.Session.SetInt32("DepartmentId", deptId.Value);
                 }
 
                 return RedirectToAction("Index", "Admin");
@@ -134,6 +177,31 @@ namespace IskurOtomasyon.Controllers
             studentNumber = (studentNumber ?? "").Trim();
             phoneNumber = (phoneNumber ?? "").Trim();
             iban = (iban ?? "").Trim();
+
+            // Sunucu tarafı veri doğrulama (Madde 3 & 11)
+            string? validationError = null;
+            if (string.IsNullOrWhiteSpace(firstName) || string.IsNullOrWhiteSpace(lastName))
+                validationError = "Ad ve soyad alanları zorunludur.";
+            else if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
+                validationError = "Geçerli bir e-posta adresi giriniz.";
+            else if (!SystemRulesAndSecurity.IsValidTcNo(tcNo))
+                validationError = "T.C. Kimlik Numarası 11 haneli olmalı, yalnızca rakam içermeli ve 0 ile başlamamalıdır.";
+            else if (studentNumber.Length < 5 || !studentNumber.All(char.IsDigit))
+                validationError = "Öğrenci numarası yalnızca rakamlardan oluşmalıdır.";
+            else if (!SystemRulesAndSecurity.IsValidPhone(phoneNumber))
+                validationError = "Telefon numarası 05XX XXX XX XX biçiminde 11 haneli olmalıdır.";
+            else if (!SystemRulesAndSecurity.IsValidIban(iban))
+                validationError = "IBAN, TR ile başlayan 26 karakterlik (TR + 24 rakam) bir numara olmalıdır.";
+            else if (string.IsNullOrWhiteSpace(password) || password.Trim().Length < 6)
+                validationError = "Şifre en az 6 karakter olmalıdır.";
+            else if (!await _context.Departments.AnyAsync(d => d.DepartmentId == departmentId))
+                validationError = "Lütfen geçerli bir bölüm seçiniz.";
+
+            if (validationError != null)
+            {
+                ViewBag.Error = validationError;
+                return View("Login");
+            }
 
             if (await _context.Users.AnyAsync(u => u.Email == email))
             {
@@ -167,7 +235,7 @@ namespace IskurOtomasyon.Controllers
                 {
                     RoleId = ogrenciRole.RoleId,
                     Email = email,
-                    PasswordHash = SystemRulesAndSecurity.ComputeSha256(string.IsNullOrWhiteSpace(password) ? "123456" : password),
+                    PasswordHash = SystemRulesAndSecurity.ComputeSha256(password),
                     IsActive = true,
                     CreatedAt = DateTime.Now
                 };
@@ -180,7 +248,7 @@ namespace IskurOtomasyon.Controllers
                     UserId = newUser.UserId,
                     DepartmentId = departmentId,
                     UnitId = null,
-                    TcNo = tcNo.Length > 11 ? tcNo.Substring(0, 11) : tcNo,
+                    TcNo = tcNo,
                     StudentNumber = studentNumber,
                     FirstName = (firstName ?? "").Trim(),
                     LastName = (lastName ?? "").Trim(),
@@ -195,6 +263,15 @@ namespace IskurOtomasyon.Controllers
                 };
                 _context.Students.Add(newStudent);
                 await _context.SaveChangesAsync();
+
+                // Programa katılım dönemi kaydı (Madde 3 & 9)
+                _context.ProgramPeriods.Add(new ProgramPeriod
+                {
+                    StudentId = newStudent.StudentId,
+                    StartDate = newStudent.StartDate,
+                    IsActive = true,
+                    CreatedAt = DateTime.Now
+                });
 
                 _context.AuditLogs.Add(new AuditLog
                 {
@@ -218,6 +295,7 @@ namespace IskurOtomasyon.Controllers
         }
 
         // 4. Çıkış Yapma İşlemi
+        [IgnoreAntiforgeryToken]
         public IActionResult Logout()
         {
             HttpContext.Session.Clear();

@@ -19,6 +19,16 @@
     int latestPlannedDays = latestPlan?.Days.Count ?? 0;
     bool isLatestApproved = latestPlan?.Status == "Onaylandi";
     string initials = $"{(Model.FirstName.Length > 0 ? Model.FirstName[0] : 'Ö')}{(Model.LastName.Length > 0 ? Model.LastName[0] : 'Ğ')}".ToUpper();
+
+    // Plan girişine açık dönem (sunucu kuralı: SystemSettings -> PlanDeadlineDay / PlanOpenMonthsBefore)
+    DateTime firstOpenPlanMonth = ViewBag.FirstOpenPlanMonth is DateTime f ? f : new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+    DateTime lastOpenPlanMonth = ViewBag.LastOpenPlanMonth is DateTime l ? l : firstOpenPlanMonth;
+    var examPeriods = ViewBag.ExamPeriods as List<IskurOtomasyon.Models.ExamPeriod> ?? new List<IskurOtomasyon.Models.ExamPeriod>();
+    var allStudentPlans = ViewBag.AllStudentPlans as List<IskurOtomasyon.Models.WorkPlan> ?? new List<IskurOtomasyon.Models.WorkPlan>();
+    var savedPlanDaysJson = System.Text.Json.JsonSerializer.Serialize(
+        allStudentPlans.ToDictionary(p => $"{p.Year}-{p.Month}", p => p.Days.Select(d => d.WorkDate.ToString("yyyy-MM-dd")).ToList()));
+    var examPeriodsJson = System.Text.Json.JsonSerializer.Serialize(
+        examPeriods.Select(e => new { name = e.Name, start = e.StartDate.ToString("yyyy-MM-dd"), end = e.EndDate.ToString("yyyy-MM-dd") }));
 }
 
 <!DOCTYPE html>
@@ -295,7 +305,8 @@
                                 <i class="bi bi-calendar-week-fill text-primary me-1"></i> Aylık Çalışma Planı Oluşturma ve Renkli Takvim Modülü (Madde 4)
                             </h6>
                             <span class="text-muted" style="font-size: 12px;">
-                                Kural: Haftada <strong>en az 1, en fazla 3 gün</strong> seçilebilir. Resmî tatiller ve hafta sonları seçilemez. Vize/final günlerini boş bırakabilirsiniz.
+                                Kural: Haftada <strong>en az @IskurOtomasyon.Models.SystemRulesAndSecurity.MinDaysPerWeek, en fazla @IskurOtomasyon.Models.SystemRulesAndSecurity.MaxDaysPerWeek gün</strong> seçilmelidir. Resmî tatiller ve hafta sonları seçilemez. Vize/final günlerini boş bırakabilirsiniz.
+                                Plan girişi: <strong>@ayAdlari[firstOpenPlanMonth.Month] @firstOpenPlanMonth.Year</strong>@(lastOpenPlanMonth > firstOpenPlanMonth ? $" – {ayAdlari[lastOpenPlanMonth.Month]} {lastOpenPlanMonth.Year}" : "") dönemleri için açıktır (içinde bulunulan ayın planı en geç ayın @IskurOtomasyon.Models.SystemRulesAndSecurity.PlanDeadlineDay. gününe kadar düzeltilebilir).
                             </span>
                         </div>
                         <div class="d-flex flex-wrap gap-2" style="font-size: 11px;">
@@ -319,26 +330,27 @@
                             <div class="col-md-3">
                                 <label class="form-label small fw-semibold">Plan Yılı</label>
                                 <select id="planYear" name="year" class="form-select form-select-inst tabular-nums" onchange="renderColorCalendar()">
-                                    <option value="2025">2025</option>
-                                    <option value="2026" selected>2026</option>
-                                    <option value="2027">2027</option>
+                                    @for (int y = firstOpenPlanMonth.Year; y <= lastOpenPlanMonth.Year; y++)
+                                    {
+                                        <option value="@y" selected="@(y == firstOpenPlanMonth.Year)">@y</option>
+                                    }
                                 </select>
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label small fw-semibold">Plan Ayı</label>
                                 <select id="planMonth" name="month" class="form-select form-select-inst" onchange="renderColorCalendar()">
-                                    <option value="1">Ocak (1 Ocak Tatil)</option>
-                                    <option value="2">Şubat</option>
-                                    <option value="3">Mart</option>
-                                    <option value="4">Nisan (23 Nisan Tatil)</option>
-                                    <option value="5">Mayıs (1 & 19 Mayıs Tatil)</option>
-                                    <option value="6">Haziran</option>
-                                    <option value="7">Temmuz (15 Temmuz Tatil)</option>
-                                    <option value="8">Ağustos (30 Ağustos Tatil)</option>
-                                    <option value="9">Eylül</option>
-                                    <option value="10">Ekim (29 Ekim Tatil)</option>
-                                    <option value="11" selected>Kasım</option>
-                                    <option value="12">Aralık</option>
+                                    <option value="1" selected="@(firstOpenPlanMonth.Month == 1)">Ocak (1 Ocak Tatil)</option>
+                                    <option value="2" selected="@(firstOpenPlanMonth.Month == 2)">Şubat</option>
+                                    <option value="3" selected="@(firstOpenPlanMonth.Month == 3)">Mart</option>
+                                    <option value="4" selected="@(firstOpenPlanMonth.Month == 4)">Nisan (23 Nisan Tatil)</option>
+                                    <option value="5" selected="@(firstOpenPlanMonth.Month == 5)">Mayıs (1 & 19 Mayıs Tatil)</option>
+                                    <option value="6" selected="@(firstOpenPlanMonth.Month == 6)">Haziran</option>
+                                    <option value="7" selected="@(firstOpenPlanMonth.Month == 7)">Temmuz (15 Temmuz Tatil)</option>
+                                    <option value="8" selected="@(firstOpenPlanMonth.Month == 8)">Ağustos (30 Ağustos Tatil)</option>
+                                    <option value="9" selected="@(firstOpenPlanMonth.Month == 9)">Eylül</option>
+                                    <option value="10" selected="@(firstOpenPlanMonth.Month == 10)">Ekim (29 Ekim Tatil)</option>
+                                    <option value="11" selected="@(firstOpenPlanMonth.Month == 11)">Kasım</option>
+                                    <option value="12" selected="@(firstOpenPlanMonth.Month == 12)">Aralık</option>
                                 </select>
                             </div>
                             <div class="col-md-6">
@@ -437,7 +449,7 @@
                                                     <rect x="66" y="68" width="18" height="18" />
                                                 </g>
                                             </svg>
-                                            <div id="liveQrCodeText" class="fw-bold tabular-nums mt-1" style="font-size: 12px; color: #0F355C;">@ViewBag.ActiveQrToken</div>
+                                            <div class="fw-bold tabular-nums mt-1" style="font-size: 12px; color: #0F355C;">ISK-••••••</div>
                                         </div>
                                     </div>
                                     <div class="col-sm-8">
@@ -445,16 +457,16 @@
                                             <span class="small fw-bold" style="color: #0F355C;">
                                                 <i class="bi bi-arrow-repeat me-1"></i> Kalan Geçerlilik Süresi:
                                             </span>
-                                            <span class="badge bg-primary tabular-nums"><span id="qrCountdownSec">@ViewBag.QrRemainingSeconds</span> sn</span>
+                                            <span class="badge bg-primary tabular-nums"><span id="qrCountdownSec">30</span> sn</span>
                                         </div>
                                         <div class="progress mb-2" style="height: 6px; background-color: #CBD5E1;">
                                             <div id="qrProgressBar" class="progress-bar bg-primary" style="width: 100%; transition: width 0.9s linear;"></div>
                                         </div>
                                         <p class="text-muted mb-2" style="font-size: 11.5px; line-height: 1.35;">
-                                            Birim terminalindeki 30 saniyelik dinamik karekod süresi dolduğunda otomatik geçersiz olur ve aynı gün mükerrer kayda izin vermez.
+                                            Görev biriminizdeki yetkili terminalinde görüntülenen karekodu okutun veya altındaki <strong>ISK-XXXXXX</strong> kodunu girin. Kod 30 saniyede yenilenir; yalnızca çalışma planınızdaki günlerde ve günde bir kez devam kaydı oluşturulabilir.
                                         </p>
                                         <form method="post" asp-action="CheckInWithQr" class="d-flex gap-2">
-                                            <input type="text" id="qrTokenInput" name="qrToken" value="@ViewBag.ActiveQrToken" maxlength="12" class="form-control form-control-inst tabular-nums fw-bold" style="max-width: 135px;" required />
+                                            <input type="text" id="qrTokenInput" name="qrToken" maxlength="12" placeholder="ISK-XXXXXX" autocomplete="off" class="form-control form-control-inst tabular-nums fw-bold" style="max-width: 135px;" required />
                                             <button type="submit" class="btn-iskur-primary w-100">
                                                 <i class="bi bi-camera-fill me-1"></i> Karekodu Okut & Yoklama Ver
                                             </button>
@@ -690,7 +702,7 @@
                                 <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
                                     <i class="bi bi-person-lines-fill text-primary me-1"></i> Öğrenci Dosyası & Bilgileri
                                 </h6>
-                                <span class="status-pill status-approved">Aktif Kayıt</span>
+                                <span class="status-pill @(Model.IsActive ? "status-approved" : "status-pending")">@(Model.IsActive ? "Aktif Kayıt" : "Pasif Kayıt")</span>
                             </div>
 
                             <div class="mb-2">
@@ -855,6 +867,15 @@
     <script>
         const monthShortNames = ["", "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
         let selectedDatesSet = new Set();
+        // Kayıtlı planlar (düzeltme için takvimde önceden işaretlenir) ve vize/final dönemleri
+        const savedPlanDays = @Html.Raw(savedPlanDaysJson);
+        const examPeriods = @Html.Raw(examPeriodsJson);
+        const maxDaysPerWeek = @IskurOtomasyon.Models.SystemRulesAndSecurity.MaxDaysPerWeek;
+
+        function getExamPeriodName(isoDate) {
+            const p = examPeriods.find(e => isoDate >= e.start && isoDate <= e.end);
+            return p ? p.name : null;
+        }
 
         // Resmî Tatil Günleri Listesi (Madde 4.1 - Ulusal ve Dinî Bayramlar)
         function checkOfficialHolidayJs(year, month, day) {
@@ -940,6 +961,7 @@
                     `;
                 } else {
                     // Gri: Henüz belirlenmemiş / seçilebilir gün
+                    const examName = getExamPeriodName(isoDate);
                     cell.className = "cal-day-cell cal-day-neutral";
                     cell.innerHTML = `
                         <div class="d-flex justify-content-between align-items-center">
@@ -947,6 +969,7 @@
                             <i class="bi bi-circle status-icon"></i>
                         </div>
                         <div class="status-label text-muted" style="font-size: 10.5px;">Boş Gün (Seçilebilir)</div>
+                        ${examName ? `<div class="text-primary" style="font-size: 9.5px; line-height: 1.1;" title="${examName}"><i class="bi bi-journal-text"></i> Sınav dönemi (isteğe bağlı)</div>` : ""}
                     `;
                     cell.onclick = function () {
                         toggleCalendarDay(cell, isoDate);
@@ -956,6 +979,12 @@
                 grid.appendChild(cell);
             }
 
+            // Bu döneme ait kayıtlı plan varsa günleri önceden işaretle (düzeltme kolaylığı)
+            (savedPlanDays[`${year}-${month}`] || []).forEach(iso => {
+                const cell = grid.querySelector(`[data-iso-date="${iso}"]`);
+                if (cell && !cell.classList.contains("cal-day-red-blocked")) selectedDatesSet.add(iso);
+            });
+            updateCalendarVisualMode();
             syncHiddenDateInputs();
         }
 
@@ -978,8 +1007,8 @@
                     if (getMondayKey(dt) === targetWeekKey) countInSameWeek++;
                 });
 
-                if (countInSameWeek >= 3) {
-                    alert("Mevzuat Kuralı (Madde 4.1): Öğrenci haftada en az 1 gün, en fazla 3 gün çalışma planlayabilir! Bu haftada zaten 3 gün seçtiniz.");
+                if (countInSameWeek >= maxDaysPerWeek) {
+                    alert(`Mevzuat Kuralı (Madde 4.1): Öğrenci haftada en fazla ${maxDaysPerWeek} gün çalışma planlayabilir! Bu haftada zaten ${maxDaysPerWeek} gün seçtiniz.`);
                     return;
                 }
                 selectedDatesSet.add(isoDate);
@@ -1051,23 +1080,12 @@
             }
         }
 
-        // Canlı 30 Saniyelik Dinamik Karekod Sayacı (Madde 6)
-        let qrRemaining = parseInt("@ViewBag.QrRemainingSeconds") || 30;
+        // 30 Saniyelik karekod penceresi geri sayımı (Madde 6). Güncel kod öğrenci ekranına gönderilmez;
+        // yalnızca yetkili/birim terminalinde görüntülenir.
+        let qrRemaining = 30;
         function tickQrTimer() {
-            qrRemaining--;
-            if (qrRemaining <= 0) {
-                fetch('/Student/GetLiveQrToken')
-                    .then(r => r.json())
-                    .then(data => {
-                        qrRemaining = data.remainingSeconds;
-                        document.getElementById("liveQrCodeText").textContent = data.token;
-                        document.getElementById("qrTokenInput").value = data.token;
-                        updateQrVisualElements();
-                    })
-                    .catch(() => { qrRemaining = 30; });
-            } else {
-                updateQrVisualElements();
-            }
+            qrRemaining = 30 - (Math.floor(Date.now() / 1000) % 30);
+            updateQrVisualElements();
         }
 
         function updateQrVisualElements() {
@@ -1093,11 +1111,14 @@
             let days = 0;
             for (let d = new Date(sDate); d <= eDate; d.setDate(d.getDate() + 1)) {
                 const dw = d.getDay();
-                if (dw !== 0 && dw !== 6 && !checkOfficialHolidayJs(d.getMonth() + 1, d.getDate())) {
+                if (dw !== 0 && dw !== 6 && !checkOfficialHolidayJs(d.getFullYear(), d.getMonth() + 1, d.getDate())) {
                     days++;
                 }
             }
-            days = Math.max(days, 1);
+            if (days === 0) {
+                previewEl.innerHTML = `<span class="text-danger fw-bold">Seçilen aralık yalnızca hafta sonu / resmî tatile denk geliyor.</span>`;
+                return;
+            }
             const rem = Math.max(@remainingLeaveDays - days, 0);
             previewEl.innerHTML = `<i class="bi bi-calculator me-1"></i> Hesaplanan Süre: <strong>${days} İş Günü</strong> (Onay sonrası kalan hak: <strong>${rem} Gün</strong>)`;
         }
@@ -1128,7 +1149,7 @@
 
         document.addEventListener("DOMContentLoaded", function () {
             renderColorCalendar();
-            updateQrVisualElements();
+            tickQrTimer();
             setInterval(tickQrTimer, 1000);
         });
     </script>
