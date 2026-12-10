@@ -23,6 +23,12 @@
     int riskStudentsCount = Model.Count(s => s.UsedLeaveDays >= (int)(ViewBag.LeaveWarningThreshold ?? 7));
 
     bool isDeanOrSec = (role == "Dekanlik" || role == "FakulteSekreterligi");
+    int? selYear = ViewBag.SelectedYear as int?;
+    int? selMonth = ViewBag.SelectedMonth as int?;
+    int absenceThreshold = (int)(ViewBag.AbsenceReviewThreshold ?? 3);
+    // Seçili yıl listesi: kayıtlı planların yılları + içinde bulunulan yıl ve bir sonraki yıl
+    var yearOptions = workPlans.Select(p => p.Year).Append(DateTime.Today.Year).Append(DateTime.Today.Year + 1)
+        .Append(selYear ?? DateTime.Today.Year).Distinct().OrderBy(y => y).ToList();
     bool isDeptChair = (role == "BolumBaskani");
     bool isAdvisor = (role == "Danisman");
 
@@ -284,9 +290,10 @@
                             <label class="form-label small fw-semibold mb-1" style="color: #475569;">Yıl</label>
                             <select name="year" class="form-select form-select-inst tabular-nums">
                                 <option value="">Tümü</option>
-                                <option value="2025" selected="@(ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear == 2025)">2025</option>
-                                <option value="2026" selected="@(ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear == 2026)">2026</option>
-                                <option value="2027" selected="@(ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear == 2027)">2027</option>
+                                @foreach (var y in yearOptions)
+                                {
+                                    <option value="@y" selected="@(selYear == y)">@y</option>
+                                }
                             </select>
                         </div>
 
@@ -404,9 +411,14 @@
                                         .ThenByDescending(wp => wp.Month)
                                         .FirstOrDefault();
 
-                                    double stPlannedHours = displayedPlan?.Days.Sum(d => d.IsHalfDay ? 3.75 : 7.5) ?? 0;
-                                    int stAttCount = attendances.Count(a => a.StudentId == item.StudentId);
-                                    double stActualHours = stAttCount * 7.5;
+                                    double stPlannedHours = displayedPlan?.Days.Sum(d => IskurOtomasyon.Models.SystemRulesAndSecurity.HoursForPlanDay(d)) ?? 0;
+                                    // Gerçekleşen devam, gösterilen plan dönemiyle aynı yıl/ay filtresine göre hesaplanır
+                                    var stAttList = attendances.Where(a => a.StudentId == item.StudentId
+                                        && (!(selYear > 0) || a.AttendanceDate.Year == selYear)
+                                        && (!(selMonth > 0) || a.AttendanceDate.Month == selMonth)).ToList();
+                                    int stAttCount = stAttList.Count;
+                                    double stActualHours = IskurOtomasyon.Models.SystemRulesAndSecurity.CalculateActualHours(stAttList, workPlans.Where(p => p.StudentId == item.StudentId));
+                                    int stAbsenceCount = absenceReports.Count(r => r.StudentId == item.StudentId);
                                     bool isNearLeaveLimit = item.UsedLeaveDays >= (int)(ViewBag.LeaveWarningThreshold ?? 7);
                                     bool isOverLeaveLimit = item.UsedLeaveDays >= item.TotalLeaveEntitlement;
 
@@ -484,6 +496,12 @@
                                                     <i class="bi bi-exclamation-triangle-fill"></i> Sınıra Yaklaştı
                                                 </span>
                                             }
+                                            @if (stAbsenceCount >= absenceThreshold)
+                                            {
+                                                <span class="badge bg-danger text-white mt-1" style="font-size: 10px;" title="Devamsızlık bildirimi sayısı ilişik kesme değerlendirme eşiğine ulaştı">
+                                                    <i class="bi bi-bell-fill"></i> @stAbsenceCount Devamsızlık Bildirimi
+                                                </span>
+                                            }
                                         </td>
                                         <td>
                                             @if (displayedPlan != null)
@@ -524,14 +542,14 @@
                                                 @if (isDeanOrSec || isDeptChair)
                                                 {
                                                     <button type="button" class="btn-iskur-outline py-1 px-2" style="font-size: 11.5px;"
-                                                            onclick="openEditModal(@item.StudentId, '@item.FirstName @item.LastName', @item.DepartmentId, @(item.UnitId ?? 0), @(activeAssignment?.AdvisorId ?? 0))">
+                                                            onclick="openEditModal(@item.StudentId, @System.Text.Json.JsonSerializer.Serialize(item.FirstName + " " + item.LastName), @item.DepartmentId, @(item.UnitId ?? 0), @(activeAssignment?.AdvisorId ?? 0))">
                                                         <i class="bi bi-pencil-square"></i> Atama
                                                     </button>
                                                 }
                                                 @if (isDeanOrSec)
                                                 {
                                                     <button type="button" class="btn @(item.IsActive ? "btn-outline-danger" : "btn-outline-success") btn-sm py-1 px-2" style="font-size: 11.5px; border-radius: 4px;"
-                                                            onclick="openTerminationModal(@item.StudentId, '@item.FirstName @item.LastName', @(item.IsActive ? "false" : "true"))">
+                                                            onclick="openTerminationModal(@item.StudentId, @System.Text.Json.JsonSerializer.Serialize(item.FirstName + " " + item.LastName), @(item.IsActive ? "false" : "true"))">
                                                         <i class="bi @(item.IsActive ? "bi-person-x-fill" : "bi-person-check-fill")"></i> @(item.IsActive ? "İlişik Kes" : "Aktifleştir")
                                                     </button>
                                                 }
@@ -658,7 +676,15 @@
                                                 <td class="tabular-nums">@att.AttendanceDate.ToString("dd.MM.yyyy")</td>
                                                 <td class="tabular-nums fw-bold" style="color: #059669;">@att.CheckInTime.ToString(@"hh\:mm\:ss")</td>
                                                 <td><span class="badge bg-light text-dark border">@att.VerificationMethod</span></td>
-                                                <td class="text-muted" style="font-size: 11.5px;">@(att.RecordedByUser?.Email ?? "QR Terminal")</td>
+                                                <td class="text-muted" style="font-size: 11.5px;">
+                                                    @(att.RecordedByUser?.Email ?? "QR Terminal")
+                                                    @if (att.IsCorrected && att.CorrectedAt.HasValue)
+                                                    {
+                                                        <div class="text-warning-emphasis" style="font-size: 10.5px;">
+                                                            Düzeltildi: @att.CorrectedAt.Value.ToString("dd.MM.yyyy HH:mm")@(att.OriginalCheckInTime.HasValue ? $" (ilk saat {att.OriginalCheckInTime.Value:hh\\:mm})" : "")
+                                                        </div>
+                                                    }
+                                                </td>
                                             </tr>
                                         }
                                     </tbody>
@@ -955,7 +981,7 @@
                                                             <span class="status-pill status-pending">Tamamlanmadı</span>
                                                         }
                                                         <button type="button" class="btn-iskur-outline py-0 px-2" style="font-size: 11px;"
-                                                                onclick="fillTaskForEdit(@t.TaskId, @t.StudentId, '@t.TaskDescription.Replace("'", "\\'")', '@t.DueDate.ToString("yyyy-MM-dd")', @(t.IsCompleted ? "true" : "false"))">
+                                                                onclick="fillTaskForEdit(@t.TaskId, @t.StudentId, @System.Text.Json.JsonSerializer.Serialize(t.TaskDescription), '@t.DueDate.ToString("yyyy-MM-dd")', @(t.IsCompleted ? "true" : "false"))">
                                                             <i class="bi bi-pencil"></i> Değerlendir
                                                         </button>
                                                     </div>
@@ -1029,7 +1055,7 @@
 
                                     var pDays = stPlans.SelectMany(p => p.Days).ToList();
                                     int pDayCount = pDays.Count;
-                                    double pHours = pDays.Sum(d => d.IsHalfDay ? 3.75 : 7.5);
+                                    double pHours = pDays.Sum(d => IskurOtomasyon.Models.SystemRulesAndSecurity.HoursForPlanDay(d));
 
                                     var stAtts = attendances.Where(a => a.StudentId == st.StudentId);
                                     if (ViewBag.SelectedYear != null && (int)ViewBag.SelectedYear > 0)
@@ -1037,10 +1063,14 @@
                                     if (ViewBag.SelectedMonth != null && (int)ViewBag.SelectedMonth > 0)
                                         stAtts = stAtts.Where(a => a.AttendanceDate.Month == (int)ViewBag.SelectedMonth);
 
-                                    int aDayCount = stAtts.Count();
-                                    double aHours = aDayCount * 7.5;
-                                    string periodStr = (ViewBag.SelectedYear != null ? ViewBag.SelectedYear.ToString() : "2025-2026")
-                                        + " / " + (ViewBag.SelectedMonth != null ? ayAdlari[(int)ViewBag.SelectedMonth] : "Tüm Aylar");
+                                    var stAttsList = stAtts.ToList();
+                                    int aDayCount = stAttsList.Count;
+                                    double aHours = IskurOtomasyon.Models.SystemRulesAndSecurity.CalculateActualHours(stAttsList, workPlans.Where(p => p.StudentId == st.StudentId));
+                                    // İzinli gün sayısı: seçili dönemde onaylanmış izinli iş günleri (Madde 2.1)
+                                    int leaveDaysInPeriod = IskurOtomasyon.Models.SystemRulesAndSecurity.CountApprovedLeaveDaysInPeriod(
+                                        leaveRequests.Where(l => l.StudentId == st.StudentId), selYear, selMonth);
+                                    string periodStr = (selYear > 0 ? selYear.ToString() : "Tüm Yıllar")
+                                        + " / " + (selMonth > 0 ? ayAdlari[selMonth!.Value] : "Tüm Aylar");
 
                                     <tr>
                                         <td class="tabular-nums fw-semibold">@st.TcNo</td>
@@ -1054,7 +1084,7 @@
                                         <td class="tabular-nums fw-semibold">@pDayCount Gün (@pHours.ToString("0.#") Sa)</td>
                                         <td class="tabular-nums fw-bold" style="color: #059669;">@aDayCount Gün</td>
                                         <td class="tabular-nums fw-bold" style="color: #0F355C;">@aHours.ToString("0.#") Saat</td>
-                                        <td class="tabular-nums">@st.UsedLeaveDays Gün</td>
+                                        <td class="tabular-nums">@leaveDaysInPeriod Gün <span class="text-muted" style="font-size: 10.5px;">(Toplam: @st.UsedLeaveDays)</span></td>
                                     </tr>
                                 }
                             </tbody>
@@ -1206,7 +1236,7 @@
                                 <form method="post" asp-action="RestoreDatabaseBackup" enctype="multipart/form-data" class="d-flex gap-1 mb-2 pb-2 border-bottom">
                                     <input type="file" name="backupFile" accept=".json" class="form-control form-control-sm" style="font-size: 11px;" required />
                                     <button type="submit" class="btn-iskur-outline py-1 px-2 text-nowrap" style="font-size: 11px;">
-                                        <i class="bi bi-cloud-arrow-up-fill text-success me-1"></i> Geri Yükle
+                                        <i class="bi bi-cloud-arrow-up-fill text-success me-1"></i> Yedeği Doğrula
                                     </button>
                                 </form>
                             }
@@ -1475,7 +1505,7 @@
         setInterval(function () {
             adminQrRem--;
             if (adminQrRem <= 0) {
-                fetch('/Student/GetLiveQrToken')
+                fetch('/Admin/GetLiveQrToken')
                     .then(r => r.json())
                     .then(data => {
                         adminQrRem = data.remainingSeconds;

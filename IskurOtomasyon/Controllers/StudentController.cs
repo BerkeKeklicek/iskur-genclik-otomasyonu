@@ -101,23 +101,33 @@ namespace IskurOtomasyon.Controllers
                 .ToListAsync();
 
             // Planlanan ve gerçekleşen çalışma saatlerini hesapla (Tam gün = 7.5 saat, Yarım gün = 3.75 saat)
-            double totalPlannedHours = 0;
-            foreach (var wp in allStudentPlans)
-            {
-                foreach (var d in wp.Days)
-                {
-                    totalPlannedHours += d.IsHalfDay ? SystemRulesAndSecurity.HalfDayHours : SystemRulesAndSecurity.FullDayHours;
-                }
-            }
+            var allPlanDays = allStudentPlans.SelectMany(wp => wp.Days).ToList();
+            double totalPlannedHours = allPlanDays.Sum(d => SystemRulesAndSecurity.HoursForPlanDay(d));
 
-            double totalCompletedHours = attendances.Count * SystemRulesAndSecurity.FullDayHours;
+            // Gerçekleşen saat: devam kaydının bağlı olduğu plan günü yarım günse 3.75, değilse tam gün saati sayılır
+            double totalCompletedHours = attendances.Sum(a => SystemRulesAndSecurity.HoursForPlanDay(
+                allPlanDays.FirstOrDefault(d => d.WorkPlanDayId == a.WorkPlanDayId)
+                ?? allPlanDays.FirstOrDefault(d => d.WorkDate.Date == a.AttendanceDate.Date)));
 
             // Bekleyen izin gün sayısı (Madde 5.1)
-            int pendingLeaveDays = 0;
-            foreach (var lr in leaveRequests.Where(x => x.Status == "Bekliyor"))
-            {
-                pendingLeaveDays += SystemRulesAndSecurity.CalculateBusinessDays(lr.StartDate, lr.EndDate);
-            }
+            int pendingLeaveDays = leaveRequests
+                .Where(x => x.Status == "Bekliyor" && SystemRulesAndSecurity.CountsTowardQuota(x.LeaveType))
+                .Sum(x => SystemRulesAndSecurity.CalculateBusinessDays(x.StartDate, x.EndDate));
+
+            // Plan girişine açık ilk dönem (Madde 4.1: "belirlenen vakitlerde")
+            var today = DateTime.Today;
+            var firstOpenMonth = new DateTime(today.Year, today.Month, 1);
+            if (today.Day > SystemRulesAndSecurity.PlanDeadlineDay)
+                firstOpenMonth = firstOpenMonth.AddMonths(1);
+            var lastOpenMonth = new DateTime(today.Year, today.Month, 1).AddMonths(Math.Max(SystemRulesAndSecurity.PlanOpenMonthsBefore, 0));
+            if (lastOpenMonth < firstOpenMonth) lastOpenMonth = firstOpenMonth;
+            ViewBag.FirstOpenPlanMonth = firstOpenMonth;
+            ViewBag.LastOpenPlanMonth = lastOpenMonth;
+
+            // Vize / final dönemleri (takvimde bilgilendirme amaçlı gösterilir)
+            ViewBag.ExamPeriods = await _context.ExamPeriods.AsNoTracking().OrderBy(e => e.StartDate).ToListAsync();
+            // Kayıtlı planlar (takvimde düzeltme için önceden işaretlenir)
+            ViewBag.AllStudentPlans = allStudentPlans;
 
             ViewBag.WorkPlans = workPlans;
             ViewBag.Attendances = attendances;
@@ -129,8 +139,7 @@ namespace IskurOtomasyon.Controllers
             ViewBag.PendingLeaveDays = pendingLeaveDays;
             ViewBag.FilterYear = filterYear;
             ViewBag.FilterMonth = filterMonth;
-            ViewBag.ActiveQrToken = SystemRulesAndSecurity.GetDynamicQrToken();
-            ViewBag.QrRemainingSeconds = SystemRulesAndSecurity.GetRemainingSecondsInSlot();
+            // Not: Güncel karekod öğrenci ekranına GÖNDERİLMEZ; kod yalnızca yetkili/birim terminalinde görüntülenir (Madde 6)
 
             return View(student);
         }
@@ -145,6 +154,17 @@ namespace IskurOtomasyon.Controllers
 
             var student = await _context.Students.FindAsync(studentId.Value);
             if (student == null) return RedirectToAction("Login", "Account");
+
+            if (!string.IsNullOrWhiteSpace(phoneNumber) && !SystemRulesAndSecurity.IsValidPhone(phoneNumber))
+            {
+                TempData["Error"] = "Telefon numarası 05XX XXX XX XX biçiminde 11 haneli olmalıdır.";
+                return RedirectToAction("Index");
+            }
+            if (!string.IsNullOrWhiteSpace(iban) && !SystemRulesAndSecurity.IsValidIban(iban))
+            {
+                TempData["Error"] = "IBAN, TR ile başlayan 26 karakterlik (TR + 24 rakam) bir numara olmalıdır.";
+                return RedirectToAction("Index");
+            }
 
             if (!string.IsNullOrWhiteSpace(phoneNumber))
                 student.PhoneNumber = phoneNumber.Trim();
@@ -177,6 +197,39 @@ namespace IskurOtomasyon.Controllers
             var studentId = HttpContext.Session.GetInt32("StudentId");
             var userId = HttpContext.Session.GetInt32("UserId");
             if (studentId == null) return RedirectToAction("Login", "Account");
+
+            if (month < 1 || month > 12 || year < 2000 || year > 2100)
+            {
+                TempData["Error"] = "Geçersiz plan dönemi.";
+                return RedirectToAction("Index");
+            }
+
+            var planStudent = await _context.Students.FindAsync(studentId.Value);
+            if (planStudent == null || !planStudent.IsActive)
+            {
+                TempData["Error"] = "Pasif durumdaki öğrenci kaydı için çalışma planı oluşturulamaz.";
+                return RedirectToAction("Index");
+            }
+
+            // Plan girişi yalnızca belirlenen vakitlerde yapılabilir; önceki aylara ait planlar korunur (Madde 4 & 4.1 & 9)
+            var today = DateTime.Today;
+            var currentMonth = new DateTime(today.Year, today.Month, 1);
+            var targetMonth = new DateTime(year, month, 1);
+            if (targetMonth < currentMonth)
+            {
+                TempData["Error"] = $"Geçmiş aylara ait çalışma planları değiştirilemez ({month:00}/{year}). Önceki aylara ait planlar arşivde korunur.";
+                return RedirectToAction("Index");
+            }
+            if (targetMonth == currentMonth && today.Day > SystemRulesAndSecurity.PlanDeadlineDay)
+            {
+                TempData["Error"] = $"{month:00}/{year} dönemi için plan kaydetme/düzeltme süresi ayın {SystemRulesAndSecurity.PlanDeadlineDay}. günü sona ermiştir.";
+                return RedirectToAction("Index");
+            }
+            if (targetMonth > currentMonth.AddMonths(Math.Max(SystemRulesAndSecurity.PlanOpenMonthsBefore, 0)))
+            {
+                TempData["Error"] = $"{month:00}/{year} dönemi için plan girişi henüz açılmamıştır (en fazla {SystemRulesAndSecurity.PlanOpenMonthsBefore} ay önceden plan girilebilir).";
+                return RedirectToAction("Index");
+            }
 
             if (workDates == null || !workDates.Any())
             {
@@ -211,24 +264,45 @@ namespace IskurOtomasyon.Controllers
             }
 
             // Madde 4.1: Öğrenci haftada en az 1 gün, en fazla 3 gün çalışma planlamalıdır kontrolü
-            var weeksGroup = validDates.GroupBy(d =>
-            {
-                // Pazartesi bazlı hafta başlangıcı
-                int diff = (7 + (d.DayOfWeek - DayOfWeek.Monday)) % 7;
-                return d.AddDays(-1 * diff).Date;
-            });
+            int maxPerWeek = SystemRulesAndSecurity.MaxDaysPerWeek;
+            int minPerWeek = SystemRulesAndSecurity.MinDaysPerWeek;
+            var weeksGroup = validDates.GroupBy(SystemRulesAndSecurity.WeekStart);
 
             foreach (var week in weeksGroup)
             {
-                if (week.Count() > 3)
+                if (week.Count() > maxPerWeek)
                 {
-                    TempData["Error"] = $"Mevzuat Kuralı (Madde 4.1): Bir haftada en fazla 3 gün çalışma planlayabilirsiniz! ({week.Key:dd.MM.yyyy} haftasında {week.Count()} gün seçildi).";
+                    TempData["Error"] = $"Mevzuat Kuralı (Madde 4.1): Bir haftada en fazla {maxPerWeek} gün çalışma planlayabilirsiniz! ({week.Key:dd.MM.yyyy} haftasında {week.Count()} gün seçildi).";
+                    return RedirectToAction("Index");
+                }
+            }
+
+            // En az gün kontrolü: Vize/final dönemine denk gelen günler isteğe bağlı olarak plan dışı bırakılabildiği için
+            // bu günler hesaba katılmaz. Ay başı/sonundaki 3 iş gününden kısa parça haftalar kontrol dışıdır.
+            var examPeriods = await _context.ExamPeriods.AsNoTracking().ToListAsync();
+            bool IsExamDay(DateTime d) => examPeriods.Any(e => d >= e.StartDate.Date && d <= e.EndDate.Date);
+            var monthStart = new DateTime(year, month, 1);
+            var workableWeeks = Enumerable.Range(0, DateTime.DaysInMonth(year, month))
+                .Select(i => monthStart.AddDays(i))
+                .Where(d => d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday
+                            && !SystemRulesAndSecurity.CheckOfficialHoliday(d).IsHoliday && !IsExamDay(d))
+                .GroupBy(SystemRulesAndSecurity.WeekStart)
+                .Where(g => g.Count() >= 3);
+
+            foreach (var week in workableWeeks)
+            {
+                int selectedInWeek = validDates.Count(d => SystemRulesAndSecurity.WeekStart(d) == week.Key);
+                if (selectedInWeek < minPerWeek)
+                {
+                    TempData["Error"] = $"Mevzuat Kuralı (Madde 4.1): Haftada en az {minPerWeek} gün çalışma planlamalısınız! ({week.Key:dd.MM.yyyy} haftası için gün seçilmedi). Uygun boş gününüz yoksa ilgili günü \"Ders Bulunan Gün\" seçeneğiyle açıklama yazarak seçebilirsiniz.";
                     return RedirectToAction("Index");
                 }
             }
 
             bool isHalfDay = defaultSlotType == "OgledenOnce" || defaultSlotType == "OgledenSonra";
-            string slotName = string.IsNullOrWhiteSpace(defaultSlotType) ? "TamGun" : defaultSlotType.Trim();
+            string slotName = defaultSlotType is "OgledenOnce" or "OgledenSonra" or "DersUyarisi" ? defaultSlotType : "TamGun";
+            reasonNote = string.IsNullOrWhiteSpace(reasonNote) ? null : reasonNote.Trim();
+            if (reasonNote != null && reasonNote.Length > 500) reasonNote = reasonNote.Substring(0, 500);
 
             // Eğer öğrenci ders bulunan/dolu gün seçimi yaptıysa açıklama notu kontrolü (Madde 4.1)
             if (slotName == "DersUyarisi" && string.IsNullOrWhiteSpace(reasonNote))
@@ -245,20 +319,29 @@ namespace IskurOtomasyon.Controllers
 
             if (existingPlan != null)
             {
-                _context.WorkPlanDays.RemoveRange(existingPlan.Days);
-                existingPlan.UpdatedAt = DateTime.Now;
-                existingPlan.Status = "OnayBekliyor";
-
+                // Plan güncellenirken korunan günler yerinde güncellenir (bağlı devam kayıtları kopmaz), çıkarılanlar silinir
+                foreach (var oldDay in existingPlan.Days.Where(d => !validDates.Contains(d.WorkDate.Date)).ToList())
+                {
+                    _context.WorkPlanDays.Remove(oldDay);
+                }
                 foreach (var date in validDates)
                 {
-                    existingPlan.Days.Add(new WorkPlanDay
+                    var day = existingPlan.Days.FirstOrDefault(d => d.WorkDate.Date == date);
+                    if (day == null)
                     {
-                        WorkDate = date,
-                        IsHalfDay = isHalfDay,
-                        HalfDaySlot = slotName,
-                        ReasonNote = reasonNote
-                    });
+                        day = new WorkPlanDay { WorkDate = date };
+                        existingPlan.Days.Add(day);
+                    }
+                    day.IsHalfDay = isHalfDay;
+                    day.HalfDaySlot = slotName;
+                    day.ReasonNote = reasonNote;
                 }
+
+                // Değişen plan yeniden onaya düşer; değişiklik tarihi tutulur (Madde 4)
+                existingPlan.UpdatedAt = DateTime.Now;
+                existingPlan.Status = "OnayBekliyor";
+                existingPlan.ApprovedByUserId = null;
+                existingPlan.ApprovedAt = null;
             }
             else
             {
@@ -314,6 +397,21 @@ namespace IskurOtomasyon.Controllers
             var student = await _context.Students.FindAsync(studentId.Value);
             if (student == null) return RedirectToAction("Login", "Account");
 
+            leaveType = string.IsNullOrWhiteSpace(leaveType) ? "İdari / Kişisel Mazeret" : leaveType.Trim();
+            reason = (reason ?? "").Trim();
+
+            if (string.IsNullOrWhiteSpace(reason))
+            {
+                TempData["Error"] = "İzin gerekçesi zorunludur.";
+                return RedirectToAction("Index");
+            }
+
+            if (leaveType == SystemRulesAndSecurity.AbsenceReportLeaveType)
+            {
+                TempData["Error"] = "Geçersiz izin türü.";
+                return RedirectToAction("Index");
+            }
+
             if (endDate.Date < startDate.Date)
             {
                 TempData["Error"] = "İzin bitiş tarihi başlangıç tarihinden önce olamaz!";
@@ -321,11 +419,36 @@ namespace IskurOtomasyon.Controllers
             }
 
             int requestedDays = SystemRulesAndSecurity.CalculateBusinessDays(startDate, endDate);
-            int remainingDays = student.TotalLeaveEntitlement - student.UsedLeaveDays;
-
-            if (requestedDays > remainingDays && leaveType != "Sağlık Raporu")
+            if (requestedDays == 0)
             {
-                TempData["Error"] = $"Talep ettiğiniz izin süresi ({requestedDays} iş günü), kalan izin hakkınızı ({remainingDays} gün) aşmaktadır! (Sağlık raporu istisnaları dışında izin kotası aşılamaz).";
+                TempData["Error"] = "Seçtiğiniz tarih aralığı yalnızca hafta sonu / resmî tatil günlerine denk geldiği için izin talebi oluşturulamaz.";
+                return RedirectToAction("Index");
+            }
+
+            // Aynı tarihlerle çakışan bekleyen veya onaylı izin talebi var mı? (mükerrer talep engeli)
+            bool overlaps = await _context.LeaveRequests.AnyAsync(l =>
+                l.StudentId == student.StudentId &&
+                l.LeaveType != SystemRulesAndSecurity.AbsenceReportLeaveType &&
+                (l.Status == "Bekliyor" || l.Status == "Onaylandi") &&
+                l.StartDate <= endDate.Date && l.EndDate >= startDate.Date);
+            if (overlaps)
+            {
+                TempData["Error"] = "Bu tarih aralığıyla çakışan bekleyen veya onaylanmış bir izin talebiniz zaten bulunuyor.";
+                return RedirectToAction("Index");
+            }
+
+            // Kalan hak hesaplanırken onay bekleyen talepler de dikkate alınır (Madde 5.1)
+            var pendingRequests = await _context.LeaveRequests
+                .Where(l => l.StudentId == student.StudentId && l.Status == "Bekliyor" && l.LeaveType != SystemRulesAndSecurity.AbsenceReportLeaveType)
+                .ToListAsync();
+            int pendingDays = pendingRequests
+                .Where(l => SystemRulesAndSecurity.CountsTowardQuota(l.LeaveType))
+                .Sum(l => SystemRulesAndSecurity.CalculateBusinessDays(l.StartDate, l.EndDate));
+            int remainingDays = student.TotalLeaveEntitlement - student.UsedLeaveDays - pendingDays;
+
+            if (SystemRulesAndSecurity.CountsTowardQuota(leaveType) && requestedDays > remainingDays)
+            {
+                TempData["Error"] = $"Talep ettiğiniz izin süresi ({requestedDays} iş günü), kalan izin hakkınızı ({Math.Max(remainingDays, 0)} gün{(pendingDays > 0 ? $", onay bekleyen {pendingDays} gün düşüldükten sonra" : "")}) aşmaktadır! (Sağlık raporu istisnaları dışında izin kotası aşılamaz).";
                 return RedirectToAction("Index");
             }
 
@@ -338,10 +461,12 @@ namespace IskurOtomasyon.Controllers
                 StudentId = student.StudentId,
                 StartDate = startDate.Date,
                 EndDate = endDate.Date,
-                LeaveType = (leaveType ?? "Mazeret İzni").Trim(),
-                Reason = fullReason,
+                LeaveType = leaveType,
+                Reason = fullReason.Length > 1000 ? fullReason.Substring(0, 1000) : fullReason,
                 Status = "Bekliyor",
-                RequestedAt = DateTime.Now
+                RequestedAt = DateTime.Now,
+                DurationDays = requestedDays,
+                DurationHours = (decimal)(requestedDays * SystemRulesAndSecurity.FullDayHours)
             };
 
             _context.LeaveRequests.Add(leaveReq);
@@ -368,6 +493,12 @@ namespace IskurOtomasyon.Controllers
 
             var student = await _context.Students.FindAsync(studentId.Value);
             if (student == null) return RedirectToAction("Login", "Account");
+
+            if (!student.IsActive)
+            {
+                TempData["Error"] = "Pasif durumdaki öğrenci kaydı için devam kaydı oluşturulamaz.";
+                return RedirectToAction("Index");
+            }
 
             // 1. Karekodun 30 saniyelik geçerlilik kontrolü
             if (!SystemRulesAndSecurity.VerifyDynamicQrToken(qrToken))
@@ -397,14 +528,28 @@ namespace IskurOtomasyon.Controllers
                 return RedirectToAction("Index");
             }
 
+            // 4. Çalışma planı kontrolü: Bugün öğrencinin planında çalışma günü olarak yer almalıdır (Madde 6)
+            var plannedDay = await _context.WorkPlanDays
+                .Include(d => d.WorkPlan)
+                .FirstOrDefaultAsync(d => d.WorkDate == today && d.WorkPlan != null && d.WorkPlan.StudentId == student.StudentId);
+
+            if (plannedDay == null)
+            {
+                TempData["Error"] = $"Bugün ({today:dd.MM.yyyy}) çalışma planınızda yer almıyor. Plan dışı çalışma için devam kaydı yetkili kullanıcı tarafından düzeltme gerekçesiyle girilmelidir (Madde 6).";
+                return RedirectToAction("Index");
+            }
+
             string cleanToken = qrToken.Trim().ToUpperInvariant();
             var attendance = new Attendance
             {
                 StudentId = student.StudentId,
                 AttendanceDate = today,
                 CheckInTime = DateTime.Now.TimeOfDay,
-                VerificationMethod = $"Karekod ({cleanToken})",
-                RecordedByUserId = userId
+                VerificationMethod = plannedDay.WorkPlan!.Status == "Onaylandi"
+                    ? $"Karekod ({cleanToken})"
+                    : $"Karekod ({cleanToken}) - Plan onay bekliyor",
+                RecordedByUserId = userId,
+                WorkPlanDayId = plannedDay.WorkPlanDayId
             };
 
             _context.Attendances.Add(attendance);
@@ -421,16 +566,6 @@ namespace IskurOtomasyon.Controllers
             return RedirectToAction("Index");
         }
 
-        // 6. Canlı 30 Saniyelik Karekod Anahtarı JSON Servisi (AJAX Yenileme İçin)
-        [HttpGet]
-        public IActionResult GetLiveQrToken()
-        {
-            return Json(new
-            {
-                token = SystemRulesAndSecurity.GetDynamicQrToken(),
-                remainingSeconds = SystemRulesAndSecurity.GetRemainingSecondsInSlot(),
-                serverTime = DateTime.Now.ToString("dd.MM.yyyy HH:mm:ss")
-            });
-        }
+        // Not: Canlı karekod servisi (GetLiveQrToken) yalnızca yetkili kullanıcıların erişebildiği AdminController içindedir.
     }
 }
