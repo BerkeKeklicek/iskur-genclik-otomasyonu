@@ -503,7 +503,7 @@ namespace IskurOtomasyon.Controllers
             // 1. Karekodun 30 saniyelik geçerlilik kontrolü
             if (!SystemRulesAndSecurity.VerifyDynamicQrToken(qrToken))
             {
-                TempData["Error"] = "Karekod Doğrulama Hatası (Madde 6): Okuttuğunuz karekodun 30 saniyelik geçerlilik süresi dolmuş veya kod hatalıdır! Lütfen güncel karekodu okutunuz.";
+                TempData["Error"] = "Karekod Doğrulama Hatası (Madde 6): Girdiğiniz kodun 30 saniyelik geçerlilik süresi dolmuş veya kod hatalıdır! Lütfen terminaldeki güncel kodu giriniz.";
                 return RedirectToAction("Index");
             }
 

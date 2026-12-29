@@ -85,7 +85,7 @@ Bu proje, söz konusu süreçleri ilişkisel bir veritabanı üzerinde dijitalle
 
 ### Dinamik Karekod ile Devam Takibi
 - Yetkili terminalinde **30 saniyede bir yenilenen**, gizli anahtarlı HMAC tabanlı kod (`ISK-XXXXXX`).
-- Kod yalnızca yetkili kullanıcıların ekranında görünür; öğrenci kendi hesabıyla giriş yapıp kodu okutur.
+- Kod yalnızca yetkili kullanıcıların ekranında görünür; öğrenci kendi hesabıyla giriş yapıp kodu girer.
 - Sistem; öğrenciyi, tarihi, kodun geçerlilik penceresini, öğrencinin o günkü planını ve onaylı izin durumunu kontrol eder.
 - Aynı gün için mükerrer kayıt engellenir; devam kaydı ilgili plan günüyle ilişkilendirilir.
 - Hatalı kayıtların düzeltilmesinde **düzeltme nedeni, düzeltmeyi yapan kullanıcı, tarih ve ilk giriş saati** saklanır.

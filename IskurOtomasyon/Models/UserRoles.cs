@@ -33,6 +33,9 @@ namespace IskurOtomasyon.Models
             _ => role ?? "-"
         };
 
+        // Kayıt metinlerinde kullanılan kısa ad
+        public static string ShortLabel(string? role) => role == Advisor ? "Danışman" : Label(role);
+
         // Kullanıcının o an sahip olduğu tüm roller. Başkanlık ve yardımcılık yalnızca aktif DepartmentManagers
         // kaydından gelir; görev sona erdiğinde rol de kendiliğinden kalkar.
         public static async Task<List<RoleOption>> GetForUserAsync(AppDbContext db, int userId)

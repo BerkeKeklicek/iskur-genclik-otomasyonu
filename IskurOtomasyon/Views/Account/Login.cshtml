@@ -60,7 +60,7 @@
                 <span class="badge" style="background: rgba(255,255,255,0.15); font-weight: 600; font-size: 11px; letter-spacing: 0.03em;">
                     <i class="bi bi-shield-check me-1"></i> T.C. ÜNİVERSİTE & İŞKUR İŞ BİRLİĞİ PORTALI
                 </span>
-                <span class="small opacity-75 tabular-nums">2025–2026</span>
+                <span class="small opacity-75 tabular-nums">@(DateTime.Today.Month >= 9 ? DateTime.Today.Year : DateTime.Today.Year - 1)–@(DateTime.Today.Month >= 9 ? DateTime.Today.Year + 1 : DateTime.Today.Year)</span>
             </div>
             <h4 class="fw-bold mb-1" style="letter-spacing: -0.015em;">Teknoloji Fakültesi İŞKUR Otomasyonu</h4>
             <p class="mb-0 small" style="color: #D3E3FF;">Yarı Zamanlı Öğrenci Çalışma, Dinamik QR Yoklama, İzin ve Puantaj Sistemi</p>
@@ -141,7 +141,7 @@
                         <code class="text-dark">ali.yilmaz@ogr.fakulte.edu.tr</code>
                     </div>
                     <div class="demo-account-row d-flex justify-content-between align-items-center" onclick="fillAccount('ayse.kaya@ogr.fakulte.edu.tr')">
-                        <span class="role-badge role-ogrenci" style="font-size: 11px; padding: 1px 6px;">Öğrenci (Ayşe Kaya - İzin Sınırında)</span>
+                        <span class="role-badge role-ogrenci" style="font-size: 11px; padding: 1px 6px;">Öğrenci (Ayşe Kaya)</span>
                         <code class="text-dark">ayse.kaya@ogr.fakulte.edu.tr</code>
                     </div>
                 </div>
