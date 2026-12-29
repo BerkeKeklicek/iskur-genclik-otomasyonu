@@ -48,7 +48,7 @@ Fakültelerde İŞKUR Gençlik Programı süreçleri çoğunlukla kâğıt çize
 
 Bu proje, söz konusu süreçleri ilişkisel bir veritabanı üzerinde dijitalleştirir:
 
-- Dekanlık, fakülte sekreterliği, bölüm başkanlığı, danışman öğretim elemanı ve öğrenci için **rol tabanlı ayrı ekranlar** sunar.
+- Dekanlık, fakülte sekreterliği, bölüm başkanlığı (başkan ve yardımcıları), danışman öğretim elemanı ve öğrenci için **rol tabanlı ayrı ekranlar** sunar.
 - Tüm kayıtları **yıl / ay bazında ayrıştırarak** saklar; geçmiş dönemler silinmez ve üzerine yazılmaz.
 - İzin hakkı, devamsızlık ve çalışma saatlerini **otomatik hesaplar**, sınıra yaklaşan öğrenciler için uyarı üretir.
 - Nihai idari kararları (izin onayı, ilişik kesme) **yetkili kullanıcıya bırakır**; sistem yalnızca hesaplar ve uyarır.
@@ -61,6 +61,12 @@ Bu proje, söz konusu süreçleri ilişkisel bir veritabanı üzerinde dijitalle
 - Programdan onay alan öğrenci için ilk giriş ekranından **öz-kayıt**: ad-soyad, T.C. kimlik no, IBAN, bölüm, öğrenci no, iletişim bilgileri, kayıt yılı.
 - Görev birimi dekanlık, danışman bölüm başkanlığı tarafından sonradan atanır ve profilde görüntülenir.
 - Programa katılım dönemleri (`ProgramPeriods`) ayrı tutulur; farklı dönemlerde katılan öğrencinin geçmişi korunur.
+
+### Çoklu Rol ve Bölüm Yöneticileri
+- Bir öğretim elemanı aynı zamanda **bölüm başkanı** veya **bölüm başkan yardımcısı** olabilir; tek hesapla giriş yapar ve üst çubuktaki **Rol Değiştir** menüsünden geçiş yapar.
+- Her rolde farklı ekran, veri kapsamı ve yetkiler açılır; rol geçişleri denetim kaydına yazılır.
+- Bölüm başkanını Dekanlık / Sekreterlik; yardımcıları Dekanlık / Sekreterlik veya bölümün başkanı belirler. Adaylar yalnızca o bölümün öğretim elemanlarıdır.
+- Bir bölümde aynı anda bir başkan ve en fazla iki yardımcı bulunur; biten görevler tarihçede saklanır (`DepartmentManagers`).
 
 ### Aylık Çalışma Planı
 - 7 sütunlu, renk kodlu takvim:
@@ -125,7 +131,7 @@ Aylık dökümde T.C. kimlik no, ad-soyad, IBAN, bölüm, çalıştığı birim,
 ```mermaid
 flowchart LR
     U[Kullanıcı / Tarayıcı] -->|HTTPS| C[MVC Controllers]
-    C --> A[AccountController<br/>Giriş, kilitleme, öz-kayıt]
+    C --> A[AccountController<br/>Giriş, rol değişimi, öz-kayıt]
     C --> S[StudentController<br/>Plan, QR yoklama, izin]
     C --> M[AdminController<br/>Yönetim, onay, rapor, yedek]
     A & S & M --> R[SystemRulesAndSecurity<br/>İş kuralları ve parametreler]
@@ -138,12 +144,13 @@ flowchart LR
 
 ## Veritabanı Tasarımı
 
-Veritabanı; benzersizlik kısıtları (`UX_WorkPlans_Student_Year_Month`, `UX_Attendances_Student_Date`, `UX_WorkPlanDays_Plan_Date`), kontrol kısıtları (T.C. kimlik no biçimi, ay aralığı, izin tarih sırası) ve geçmiş kayıt koruması gözetilerek tasarlanmıştır. Kurulum betiği **idempotenttir**: hem sıfırdan kurulum hem de mevcut veritabanının güncellenmesi için tekrar tekrar çalıştırılabilir.
+Veritabanı; benzersizlik kısıtları (`UX_WorkPlans_Student_Year_Month`, `UX_Attendances_Student_Date`, `UX_WorkPlanDays_Plan_Date`, `UX_DepartmentManagers_ActiveChair`), kontrol kısıtları (T.C. kimlik no biçimi, ay aralığı, izin tarih sırası) ve geçmiş kayıt koruması gözetilerek tasarlanmıştır. Kurulum betiği **idempotenttir**: hem sıfırdan kurulum hem de mevcut veritabanının güncellenmesi için tekrar tekrar çalıştırılabilir.
 
 ```mermaid
 erDiagram
     Roles ||--o{ Users : "RoleId"
-    Departments ||--o{ Users : "DepartmentId (Bölüm Bşk.)"
+    Departments ||--o{ DepartmentManagers : "DepartmentId"
+    Users ||--o{ DepartmentManagers : "UserId"
     Departments ||--o{ Advisors : "DepartmentId"
     Departments ||--o{ Students : "DepartmentId"
     Units ||--o{ Students : "UnitId"
@@ -169,7 +176,7 @@ Ek tablolar: `SystemSettings` (parametreler), `Holidays` (resmî tatiller), `Exa
 
 ## Kullanıcı Rolleri ve Yetkiler
 
-| Yetki | Dekanlık | Fakülte Sekreterliği | Bölüm Başkanı | Danışman | Öğrenci |
+| Yetki | Dekanlık | Fakülte Sekreterliği | Bölüm Başkanı / Yardımcısı | Danışman | Öğrenci |
 | :--- | :-: | :-: | :-: | :-: | :-: |
 | Veri kapsamı | Tüm fakülte | Tüm fakülte | Kendi bölümü | Atanan öğrenciler | Yalnızca kendisi |
 | Öğrenci kaydı oluşturma | ✓ | ✓ | ✓ (kendi bölümü) | – | Öz-kayıt |
@@ -182,10 +189,11 @@ Ek tablolar: `SystemSettings` (parametreler), `Holidays` (resmî tatiller), `Exa
 | Devam kaydı düzeltme | ✓ | ✓ | ✓ | ✓ | – |
 | İlişik kesme / yeniden aktifleştirme | ✓ | ✓ | – | – | – |
 | Parametreler, bölüm/birim/danışman tanımı | ✓ | ✓ | – | – | – |
+| Bölüm başkanı / yardımcısı belirleme | ✓ | ✓ | Yalnızca başkan, yardımcıları | – | – |
 | Rapor ve CSV dışa aktarma | ✓ | ✓ | ✓ (kendi bölümü) | ✓ (kendi öğrencileri) | – |
 | Veritabanı yedeği | ✓ | ✓ | – | – | – |
 
-Yetki sınırları yalnızca arayüzde değil, **her sunucu işleminde** ayrıca denetlenir.
+Yetki sınırları yalnızca arayüzde değil, **her sunucu işleminde** ayrıca denetlenir. Kullanıcının rolleri veritabanından hesaplanır; görevi sona eren bölüm yöneticisi, oturumu açık olsa bile bu yetkiyi hemen kaybeder.
 
 ---
 
@@ -228,6 +236,8 @@ sqlcmd -S .\SQLEXPRESS -f 65001 -i IskurOtomasyon\DatabaseSetup.sql
 ```
 Betik tabloları, kısıtları, rolleri, örnek bölüm/birimleri, 2025–2027 resmî tatillerini, sınav dönemlerini, sistem parametrelerini ve demo kullanıcıları oluşturur.
 
+> **Eski sürümden güncelleme:** Rol değişimi yeni `DepartmentManagers` tablosunu kullanır. Uygulamayı çalıştırmadan önce aynı komutu bir kez daha çalıştırın; mevcut veriler korunur, bölüm başkanı hesapları yeni tabloya aktarılır.
+
 ### 3. Uygulamayı çalıştırın
 ```powershell
 dotnet run --project IskurOtomasyon/IskurOtomasyon.csproj
@@ -242,9 +252,10 @@ Tüm demo hesaplarının şifresi `123456`'dır. Giriş ekranındaki rol rozetle
 | :--- | :--- |
 | Dekanlık | `dekanlik@fakulte.edu.tr` |
 | Fakülte Sekreterliği | `sekreterlik@fakulte.edu.tr` |
-| Bölüm Başkanı (Bilgisayar Müh.) | `bolumbaskani@fakulte.edu.tr` |
-| Bölüm Başkanı (Elektrik-Elektronik Müh.) | `eem.baskan@fakulte.edu.tr` |
-| Danışman | `ahmet.hoca@fakulte.edu.tr` |
+| Bölüm Başkanı + Öğretim Elemanı (Bilgisayar Müh.) | `bolumbaskani@fakulte.edu.tr` |
+| Bölüm Başkanı + Öğretim Elemanı (Elektrik-Elektronik Müh.) | `eem.baskan@fakulte.edu.tr` |
+| Öğretim Elemanı + Bölüm Başkan Yardımcısı (Bilgisayar Müh.) | `ahmet.hoca@fakulte.edu.tr` |
+| Öğretim Elemanı (tek rol) | `mert.hoca@fakulte.edu.tr` |
 | Öğrenci | `ali.yilmaz@ogr.fakulte.edu.tr` |
 
 > Demo hesapları yalnızca geliştirme ve test amaçlıdır. Gerçek kullanımda varsayılan şifreler değiştirilmelidir.
@@ -282,7 +293,7 @@ Sistem T.C. kimlik no, IBAN ve iletişim bilgileri gibi kişisel veriler içerdi
 - **Parola güvenliği:** Parolalar açık metin yerine SHA-256 özeti olarak saklanır; art arda hatalı girişte hesap geçici olarak kilitlenir.
 - **CSRF koruması:** Tüm POST formları anti-forgery belirteciyle doğrulanır.
 - **Dinamik karekod:** Kod gizli anahtarla üretilir, 30 saniyede geçersiz olur ve öğrenci ekranına gönderilmez.
-- **Denetim izi:** Giriş, kişisel veri güncelleme, onay, düzeltme, dışa aktarma ve yedekleme işlemleri `AuditLogs` tablosuna kaydedilir. Tüm kayıtları yalnızca Dekanlık ve Sekreterlik görür.
+- **Denetim izi:** Giriş, rol değiştirme, bölüm yöneticisi görevlendirme, kişisel veri güncelleme, onay, düzeltme, dışa aktarma ve yedekleme işlemleri `AuditLogs` tablosuna kaydedilir. Tüm kayıtları yalnızca Dekanlık ve Sekreterlik görür.
 - **Veri doğrulama:** T.C. kimlik no, IBAN, telefon ve tarih alanları sunucu tarafında doğrulanır; mükerrer kayıtlar benzersizlik kısıtlarıyla engellenir.
 
 ---
@@ -319,6 +330,8 @@ RESTORE DATABASE IskurOtomasyonDB FROM DISK = N'IskurOtomasyonDB.bak' WITH REPLA
 | TS-13 | Hesap kilitleme | 5 hatalı girişten sonra hesap 15 dakika kilitlenir |
 | TS-14 | Raporlar | Seçilen rapor türü yetki kapsamındaki öğrencilerle CSV olarak indirilir |
 | TS-15 | Arşiv koruması | İlişik kesme ve yeniden aktifleştirmede geçmiş kayıtlar ve katılım dönemleri korunur |
+| TS-16 | Rol değişimi | Kullanıcı yalnızca sahip olduğu rollere geçebilir; her rolde kendi ekranını ve veri kapsamını görür |
+| TS-17 | Bölüm yöneticisi belirleme | Yetkisiz atama, başka bölümden aday ve üçüncü yardımcı reddedilir; başkan değişince eski yetki hemen kalkar |
 
 ---
 
@@ -329,12 +342,13 @@ iskur-genclik-otomasyonu/
 ├── IskurOtomasyon.slnx                  # Visual Studio çözüm dosyası
 ├── IskurOtomasyon/
 │   ├── Controllers/
-│   │   ├── AccountController.cs         # Giriş, hesap kilitleme, öğrenci öz-kaydı
+│   │   ├── AccountController.cs         # Giriş, hesap kilitleme, rol değiştirme, öğrenci öz-kaydı
 │   │   ├── StudentController.cs         # Çalışma planı, karekod yoklama, izin talepleri
 │   │   ├── AdminController.cs           # Yönetim paneli, onaylar, raporlar, yedekleme
 │   │   └── HomeController.cs
 │   ├── Models/
-│   │   └── AppDbContext.cs              # EF Core varlıkları ve iş kuralları (SystemRulesAndSecurity)
+│   │   ├── AppDbContext.cs              # EF Core varlıkları ve iş kuralları (SystemRulesAndSecurity)
+│   │   └── UserRoles.cs                 # Çoklu rol hesaplama ve rol geçişi
 │   ├── Views/
 │   │   ├── Account/Login.cshtml         # Giriş ve öğrenci başvuru ekranı
 │   │   ├── Student/Index.cshtml         # Öğrenci paneli ve renkli takvim

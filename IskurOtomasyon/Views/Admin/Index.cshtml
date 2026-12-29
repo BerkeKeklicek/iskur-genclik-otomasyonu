@@ -14,6 +14,21 @@
     var tasks = ViewBag.Tasks as List<IskurOtomasyon.Models.TaskItem> ?? new List<IskurOtomasyon.Models.TaskItem>();
     var recentLogs = ViewBag.RecentLogs as List<IskurOtomasyon.Models.AuditLog> ?? new List<IskurOtomasyon.Models.AuditLog>();
 
+    var userRoles = ViewBag.UserRoles as List<IskurOtomasyon.Models.RoleOption> ?? new List<IskurOtomasyon.Models.RoleOption>();
+    var departmentManagers = ViewBag.DepartmentManagers as List<IskurOtomasyon.Models.DepartmentManager> ?? new List<IskurOtomasyon.Models.DepartmentManager>();
+    string roleLabel = IskurOtomasyon.Models.UserRoles.Label(role);
+    var activeRole = userRoles.FirstOrDefault(r => r.RoleName == role);
+    string RoleBadge(string r) => r switch
+    {
+        "Dekanlik" => "role-dekanlik",
+        "FakulteSekreterligi" => "role-sekreterlik",
+        "BolumBaskani" => "role-bolumbaskani",
+        "BolumBaskanYardimcisi" => "role-yardimci",
+        "Danisman" => "role-danisman",
+        _ => "role-dekanlik"
+    };
+    string PersonName(int userId) => advisors.FirstOrDefault(a => a.UserId == userId) is { } p ? $"{p.Title} {p.FullName}".Trim() : "";
+
     string[] ayAdlari = { "", "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık" };
 
     int totalStudents = Model.Count;
@@ -29,7 +44,7 @@
     // Seçili yıl listesi: kayıtlı planların yılları + içinde bulunulan yıl ve bir sonraki yıl
     var yearOptions = workPlans.Select(p => p.Year).Append(DateTime.Today.Year).Append(DateTime.Today.Year + 1)
         .Append(selYear ?? DateTime.Today.Year).Distinct().OrderBy(y => y).ToList();
-    bool isDeptChair = (role == "BolumBaskani");
+    bool isDeptChair = IskurOtomasyon.Models.UserRoles.IsDepartmentManager(role); // Bölüm başkanı veya yardımcısı
     bool isAdvisor = (role == "Danisman");
 
     string roleTitle = role switch
@@ -37,18 +52,12 @@
         "Dekanlik" => "Dekanlık Yönetim Konsolu (Tüm Fakülte)",
         "FakulteSekreterligi" => "Fakülte Sekreterliği Konsolu (Tüm Fakülte)",
         "BolumBaskani" => "Bölüm Başkanlığı Konsolu (Bölüm Bazlı Yetki)",
+        "BolumBaskanYardimcisi" => "Bölüm Başkan Yardımcılığı Konsolu (Bölüm Bazlı Yetki)",
         "Danisman" => "Danışman Öğretim Elemanı Konsolu (Atanan Öğrenciler)",
         _ => "Yönetim Konsolu"
     };
 
-    string roleBadgeClass = role switch
-    {
-        "Dekanlik" => "role-dekanlik",
-        "FakulteSekreterligi" => "role-sekreterlik",
-        "BolumBaskani" => "role-bolumbaskani",
-        "Danisman" => "role-danisman",
-        _ => "role-dekanlik"
-    };
+    string roleBadgeClass = RoleBadge(role);
 }
 
 <!DOCTYPE html>
@@ -91,12 +100,44 @@
         </div>
 
         <div class="d-flex align-items-center gap-3">
-            <span class="role-badge @roleBadgeClass">
-                <i class="bi bi-person-Vcard"></i> @role
-            </span>
+            @if (userRoles.Count > 1)
+            {
+                <!-- Rol Değiştir: aynı hesabın sahip olduğu roller arasında geçiş -->
+                <div class="dropdown" id="roleSwitcher">
+                    <button type="button" class="role-badge @roleBadgeClass dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" title="Rol değiştir">
+                        <i class="bi bi-arrow-left-right"></i> @roleLabel
+                    </button>
+                    <div class="dropdown-menu dropdown-menu-end shadow p-2" style="min-width: 290px;">
+                        <div class="px-2 pb-2 text-muted" style="font-size: 11.5px;">Rol Değiştir</div>
+                        @foreach (var r in userRoles)
+                        {
+                            <form method="post" asp-controller="Account" asp-action="SwitchRole">
+                                <input type="hidden" name="roleName" value="@r.RoleName" />
+                                <button type="submit" class="dropdown-item rounded d-flex align-items-center gap-2 py-2" @(r.RoleName == role ? "disabled" : "")>
+                                    <span class="role-badge @RoleBadge(r.RoleName)"><i class="bi bi-person-vcard"></i></span>
+                                    <span>
+                                        <span class="d-block fw-semibold" style="font-size: 13px; color: #0F172A;">@r.Label</span>
+                                        <span class="d-block text-muted" style="font-size: 11px;">@(r.DepartmentName ?? "Tüm Fakülte")</span>
+                                    </span>
+                                    @if (r.RoleName == role)
+                                    {
+                                        <span class="badge bg-success-subtle text-success border ms-auto" style="font-size: 10px;">Aktif</span>
+                                    }
+                                </button>
+                            </form>
+                        }
+                    </div>
+                </div>
+            }
+            else
+            {
+                <span class="role-badge @roleBadgeClass">
+                    <i class="bi bi-person-vcard"></i> @roleLabel
+                </span>
+            }
             <div class="text-end d-none d-sm-block">
                 <div class="fw-semibold" style="font-size: 13px; color: #0F172A;">@ViewBag.Email</div>
-                <div class="text-muted" style="font-size: 11px;">Yetkili Oturumu Aktif</div>
+                <div class="text-muted" style="font-size: 11px;">@(activeRole?.DepartmentName ?? "Yetkili Oturumu Aktif")</div>
             </div>
             <a href="/Account/Logout" class="btn-iskur-danger">
                 <i class="bi bi-box-arrow-right me-1"></i> Çıkış
@@ -132,6 +173,12 @@
                     <a href="#raporlamaPuantajSection" class="sidebar-nav-link">
                         <i class="bi bi-file-earmark-spreadsheet-fill"></i> Puantaj & Raporlar (CSV)
                     </a>
+                    @if (!isAdvisor)
+                    {
+                        <a href="#bolumYoneticileriSection" class="sidebar-nav-link">
+                            <i class="bi bi-diagram-3-fill"></i> Bölüm Başkanı & Yardımcıları
+                        </a>
+                    }
                     <a href="#denetimAyarlarSection" class="sidebar-nav-link">
                         <i class="bi bi-sliders"></i> Parametre, Tarihçe & Yedek
                     </a>
@@ -1092,6 +1139,115 @@
                     </div>
                 </div>
 
+                @if (!isAdvisor)
+                {
+                    bool canAssignDeputy = isDeanOrSec || role == "BolumBaskani";
+                    var managedDepartments = isDeanOrSec ? departments : departments.Where(d => d.DepartmentId == (ViewBag.SessionDepartmentId as int?)).ToList();
+                    <!-- BÖLÜM 6b: BÖLÜM BAŞKANI VE YARDIMCILARI (Madde 2.1 & 2.2) -->
+                    <div id="bolumYoneticileriSection" class="inst-card p-4 mb-4 no-print">
+                        <h6 class="fw-bold mb-2 pb-2 border-bottom" style="font-size: 14.5px; color: #0F172A;">
+                            <i class="bi bi-diagram-3 text-primary me-1"></i> Bölüm Başkanı ve Yardımcıları
+                        </h6>
+                        <p class="text-muted mb-3" style="font-size: 11.5px;">
+                            Görevlendirilen öğretim elemanı aynı hesapla her iki rolü de kullanır; sağ üstteki "Rol Değiştir" menüsünden geçiş yapar. Biten görevler tarihçede korunur.
+                        </p>
+                        <div class="row g-4">
+                            <div class="@(canAssignDeputy ? "col-lg-8" : "col-12")">
+                                <div class="table-responsive">
+                                    <table class="table-institutional">
+                                        <thead>
+                                            <tr><th>Bölüm</th><th>Bölüm Başkanı</th><th>Başkan Yardımcıları</th></tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var d in managedDepartments)
+                                            {
+                                                <tr>
+                                                    <td class="fw-semibold" style="font-size: 12.5px;">@d.DepartmentName</td>
+                                                    @foreach (var duty in new[] { "BolumBaskani", "BolumBaskanYardimcisi" })
+                                                    {
+                                                        var holders = departmentManagers.Where(m => m.IsActive && m.DepartmentId == d.DepartmentId && m.ManagerRole == duty).ToList();
+                                                        <td style="font-size: 12.5px;">
+                                                            @if (!holders.Any())
+                                                            {
+                                                                <span class="text-muted">Atanmadı</span>
+                                                            }
+                                                            @foreach (var m in holders)
+                                                            {
+                                                                <div class="d-flex align-items-center gap-2 mb-1">
+                                                                    <div>
+                                                                        <span class="role-badge @RoleBadge(duty)">@(PersonName(m.UserId) is { Length: > 0 } pn ? pn : m.User?.Email)</span>
+                                                                        <div class="text-muted tabular-nums" style="font-size: 10.5px;">@m.StartDate.ToString("dd.MM.yyyy") tarihinden beri</div>
+                                                                    </div>
+                                                                    @if (isDeanOrSec || (role == "BolumBaskani" && duty == "BolumBaskanYardimcisi"))
+                                                                    {
+                                                                        <form method="post" asp-action="EndDepartmentManager" onsubmit="return confirm('Bu görev sonlandırılsın mı?');">
+                                                                            <input type="hidden" name="departmentManagerId" value="@m.DepartmentManagerId" />
+                                                                            <button type="submit" class="btn btn-sm btn-link text-danger p-0" title="Görevi sonlandır"><i class="bi bi-x-circle"></i></button>
+                                                                        </form>
+                                                                    }
+                                                                </div>
+                                                            }
+                                                        </td>
+                                                    }
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                                @if (departmentManagers.Any(m => !m.IsActive))
+                                {
+                                    <details class="mt-2" style="font-size: 11.5px;">
+                                        <summary class="text-muted">Geçmiş görevler (@departmentManagers.Count(m => !m.IsActive))</summary>
+                                        <ul class="mb-0 mt-1">
+                                            @foreach (var m in departmentManagers.Where(m => !m.IsActive))
+                                            {
+                                                <li>@m.Department?.DepartmentName — @IskurOtomasyon.Models.UserRoles.Label(m.ManagerRole): @(PersonName(m.UserId) is { Length: > 0 } pn ? pn : m.User?.Email) (@m.StartDate.ToString("dd.MM.yyyy") – @m.EndDate?.ToString("dd.MM.yyyy"))</li>
+                                            }
+                                        </ul>
+                                    </details>
+                                }
+                            </div>
+                            @if (canAssignDeputy)
+                            {
+                                <div class="col-lg-4">
+                                    <form method="post" asp-action="AssignDepartmentManager" class="p-3 rounded" style="background-color: #F8FAFC; border: 1px solid #E2E8F0;">
+                                        <div class="mb-2">
+                                            <label class="form-label small fw-semibold mb-1" for="mgrDepartment">Bölüm</label>
+                                            <select name="departmentId" id="mgrDepartment" class="form-select form-select-inst" onchange="filterManagerCandidates()">
+                                                @foreach (var d in managedDepartments)
+                                                {
+                                                    <option value="@d.DepartmentId">@d.DepartmentName</option>
+                                                }
+                                            </select>
+                                        </div>
+                                        <div class="mb-2">
+                                            <label class="form-label small fw-semibold mb-1" for="mgrRole">Görev</label>
+                                            <select name="managerRole" id="mgrRole" class="form-select form-select-inst">
+                                                @if (isDeanOrSec)
+                                                {
+                                                    <option value="BolumBaskani">Bölüm Başkanı</option>
+                                                }
+                                                <option value="BolumBaskanYardimcisi">Bölüm Başkan Yardımcısı</option>
+                                            </select>
+                                        </div>
+                                        <div class="mb-3">
+                                            <label class="form-label small fw-semibold mb-1" for="mgrAdvisor">Öğretim Elemanı</label>
+                                            <select name="advisorId" id="mgrAdvisor" class="form-select form-select-inst" required>
+                                                <option value="">Seçiniz</option>
+                                                @foreach (var a in advisors)
+                                                {
+                                                    <option value="@a.AdvisorId" data-dept="@a.DepartmentId">@a.Title @a.FullName</option>
+                                                }
+                                            </select>
+                                        </div>
+                                        <button type="submit" class="btn-iskur-primary w-100">Görevlendir</button>
+                                    </form>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
                 <!-- BÖLÜM 7: SİSTEM PARAMETRELERİ (10 GÜN İZİN SINIRI), DANIŞMAN TARİHÇESİ, KURUMSAL TANIMLAR & DENETİM (Madde 5.1, 9, 11) -->
                 <div id="denetimAyarlarSection" class="row g-4 no-print">
                     <!-- Sol: Parametrik İzin Sınırı ve Kurumsal Birim/Bölüm/Danışman Tanımlama -->
@@ -1261,7 +1417,7 @@
             <footer class="app-footer no-print">
                 <div>
                     <i class="bi bi-circle-fill text-success me-1" style="font-size: 8px;"></i>
-                    <strong>SQL Server (IskurOtomasyonDB) Bağlı</strong> • Aktif Rol: @role
+                    <strong>SQL Server (IskurOtomasyonDB) Bağlı</strong> • Aktif Rol: @roleLabel
                 </div>
                 <div>
                     © 2026 Teknoloji Fakültesi İŞKUR Otomasyonu — Tam Sürüm
@@ -1499,6 +1655,18 @@
                 btn.href = url.pathname + url.search;
             }
         }
+
+        // Bölüm yöneticisi formunda yalnızca seçili bölümün öğretim elemanlarını listele
+        const managerCandidates = Array.from(document.querySelectorAll('#mgrAdvisor option[data-dept]'));
+        function filterManagerCandidates() {
+            const dept = document.getElementById('mgrDepartment');
+            const list = document.getElementById('mgrAdvisor');
+            if (!dept || !list) return;
+            managerCandidates.forEach(o => o.remove());
+            managerCandidates.filter(o => o.dataset.dept === dept.value).forEach(o => list.appendChild(o));
+            list.value = '';
+        }
+        filterManagerCandidates();
 
         // Canlı 30 Saniyelik Dinamik Karekod Sayacı (Madde 6)
         let adminQrRem = parseInt("@ViewBag.QrRemainingSeconds") || 30;
