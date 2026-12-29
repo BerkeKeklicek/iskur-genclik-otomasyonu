@@ -238,6 +238,11 @@ Betik tabloları, kısıtları, rolleri, örnek bölüm/birimleri, 2025–2027 r
 
 > **Eski sürümden güncelleme:** Rol değişimi yeni `DepartmentManagers` tablosunu kullanır. Uygulamayı çalıştırmadan önce aynı komutu bir kez daha çalıştırın; mevcut veriler korunur, bölüm başkanı hesapları yeni tabloya aktarılır.
 
+**İsteğe bağlı demo verisi:** 7 öğretim elemanı ve 28 öğrenciyi Ekim 2026 – Ocak 2027 planları, yoklama, izin ve görev kayıtlarıyla ekler. Kişilerin tamamı hayalidir; T.C. kimlik, IBAN ve telefon değerleri bilerek geçersizdir. Tekrar çalıştırıldığında kayıtlar çoğalmaz.
+```powershell
+sqlcmd -S .\SQLEXPRESS -b -f 65001 -i IskurOtomasyon\DemoVerisi.sql
+```
+
 ### 3. Uygulamayı çalıştırın
 ```powershell
 dotnet run --project IskurOtomasyon/IskurOtomasyon.csproj
@@ -355,6 +360,7 @@ iskur-genclik-otomasyonu/
 │   │   └── Admin/Index.cshtml           # Rol bazlı yönetim paneli
 │   ├── wwwroot/                         # CSS, JS ve statik dosyalar
 │   ├── DatabaseSetup.sql                # İdempotent veritabanı kurulum betiği
+│   ├── DemoVerisi.sql                   # İsteğe bağlı sentetik demo verisi
 │   ├── Program.cs                       # Servis yapılandırması ve başlangıç
 │   └── appsettings.json                 # Bağlantı dizesi ve uygulama ayarları
 ├── LICENSE
