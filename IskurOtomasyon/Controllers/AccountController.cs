@@ -87,17 +87,27 @@ namespace IskurOtomasyon.Controllers
                 user.PasswordHash = sha256Hash;
             }
 
+            // Kullanıcının sahip olduğu roller (öğretim elemanı + bölüm başkanı / yardımcısı olabilir)
+            var roles = await UserRoles.GetForUserAsync(_context, user.UserId);
+            if (roles.Count == 0)
+            {
+                await _context.SaveChangesAsync();
+                ViewBag.Error = "Hesabınıza tanımlı aktif bir görev bulunmuyor. Lütfen Dekanlık ile iletişime geçiniz.";
+                return View();
+            }
+            var activeRole = roles[0];
+
             // Oturum (Session) bilgilerini kaydet
             HttpContext.Session.SetInt32("UserId", user.UserId);
             HttpContext.Session.SetString("Email", user.Email);
-            HttpContext.Session.SetString("RoleName", user.Role.RoleName);
+            UserRoles.Activate(HttpContext.Session, activeRole);
 
             // Denetim kaydı (Audit Log) ekle
             _context.AuditLogs.Add(new AuditLog
             {
                 UserId = user.UserId,
                 Action = "Kullanıcı Girişi",
-                Details = $"{user.Email} ({user.Role.RoleName}) sisteme güvenli oturum ile giriş yaptı.",
+                Details = $"{user.Email} ({activeRole.Label}) sisteme güvenli oturum ile giriş yaptı.",
                 CreatedAt = DateTime.Now
             });
             await _context.SaveChangesAsync();
@@ -124,36 +134,41 @@ namespace IskurOtomasyon.Controllers
             }
             else
             {
-                if (user.Role.RoleName == "Danisman")
-                {
-                    var advisor = await _context.Advisors.FirstOrDefaultAsync(a => a.UserId == user.UserId);
-                    if (advisor != null)
-                    {
-                        HttpContext.Session.SetInt32("AdvisorId", advisor.AdvisorId);
-                        HttpContext.Session.SetInt32("DepartmentId", advisor.DepartmentId);
-                    }
-                }
-                else if (user.Role.RoleName == "BolumBaskani")
-                {
-                    // Bölüm Başkanı kendi bölümündeki öğrencileri yönetir (Madde 2.2).
-                    // Bölüm bilgisi Users.DepartmentId alanından, yoksa (başkan aynı zamanda danışmansa) Advisors kaydından alınır.
-                    int? deptId = user.DepartmentId;
-                    if (!deptId.HasValue)
-                    {
-                        var advisorDept = await _context.Advisors.FirstOrDefaultAsync(a => a.UserId == user.UserId);
-                        deptId = advisorDept?.DepartmentId;
-                    }
-                    if (!deptId.HasValue)
-                    {
-                        HttpContext.Session.Clear();
-                        ViewBag.Error = "Bölüm başkanı hesabınıza bağlı bir bölüm tanımlı değil. Lütfen Dekanlık ile iletişime geçiniz.";
-                        return View();
-                    }
-                    HttpContext.Session.SetInt32("DepartmentId", deptId.Value);
-                }
-
                 return RedirectToAction("Index", "Admin");
             }
+        }
+
+        // 2b. Rol Değiştirme: aynı hesapla öğretim elemanı ve bölüm başkanı / yardımcısı rolleri arasında geçiş
+        [HttpPost]
+        public async Task<IActionResult> SwitchRole(string roleName)
+        {
+            var userId = HttpContext.Session.GetInt32("UserId");
+            if (userId == null) return RedirectToAction("Login");
+
+            // Yetki yükseltmeyi önlemek için istenen rol, kullanıcının veritabanındaki rolleri arasında aranır
+            var target = (await UserRoles.GetForUserAsync(_context, userId.Value))
+                .FirstOrDefault(r => r.RoleName == roleName);
+            if (target == null)
+            {
+                TempData["AdminError"] = "Bu role geçiş yetkiniz bulunmuyor.";
+                return RedirectToAction("Login");
+            }
+
+            string previous = UserRoles.Label(HttpContext.Session.GetString("RoleName"));
+            UserRoles.Activate(HttpContext.Session, target);
+
+            _context.AuditLogs.Add(new AuditLog
+            {
+                UserId = userId,
+                Action = "Rol Değiştirme",
+                Details = $"{HttpContext.Session.GetString("Email")} rolünü değiştirdi: {previous} → {target.Label}.",
+                CreatedAt = DateTime.Now
+            });
+            await _context.SaveChangesAsync();
+
+            TempData["AdminSuccess"] = $"Aktif rolünüz: {target.Label}"
+                + (target.DepartmentName != null ? $" — {target.DepartmentName}" : "") + ".";
+            return RedirectToAction("Login");
         }
 
         // 3. Öğrenci İlk Kayıt Başvuru Modülü (Madde 3: İlk girişte kayıt oluşturma; Birim ve Danışman sonradan atanır)

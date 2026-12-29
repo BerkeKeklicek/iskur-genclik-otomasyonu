@@ -9,6 +9,10 @@ IF NOT EXISTS (SELECT * FROM sys.databases WHERE name = 'IskurOtomasyonDB')
 GO
 USE IskurOtomasyonDB;
 GO
+-- sqlcmd varsayılan olarak kapalı başlatır; filtreli benzersiz indeksler için açık olmalıdır
+SET QUOTED_IDENTIFIER ON;
+SET ANSI_NULLS ON;
+GO
 
 -- ============================== 1. TEMEL TABLOLAR ====================================
 IF OBJECT_ID('Roles') IS NULL
@@ -229,6 +233,20 @@ CREATE TABLE ProgramPeriods (
     CreatedAt DATETIME NOT NULL DEFAULT GETDATE()
 );
 
+-- Bölüm başkanı ve başkan yardımcısı görevlendirmeleri. Bir öğretim elemanı aynı hesapla hem danışman hem
+-- bölüm yöneticisi olabilir; biten görevler silinmez, EndDate ile kapatılır (Madde 2.2 & 9)
+IF OBJECT_ID('DepartmentManagers') IS NULL
+CREATE TABLE DepartmentManagers (
+    DepartmentManagerId INT IDENTITY(1,1) PRIMARY KEY,
+    DepartmentId INT NOT NULL FOREIGN KEY REFERENCES Departments(DepartmentId),
+    UserId INT NOT NULL FOREIGN KEY REFERENCES Users(UserId),
+    ManagerRole NVARCHAR(50) NOT NULL CONSTRAINT CK_DepartmentManagers_Role CHECK (ManagerRole IN (N'BolumBaskani', N'BolumBaskanYardimcisi')),
+    StartDate DATETIME NOT NULL DEFAULT GETDATE(),
+    EndDate DATETIME NULL,
+    IsActive BIT NOT NULL DEFAULT 1,
+    AssignedByUserId INT NULL FOREIGN KEY REFERENCES Users(UserId)
+);
+
 -- Dinamik karekod oturumları: yetkilinin belirlediği gün ve saat aralığı (Madde 6)
 IF OBJECT_ID('QrSessions') IS NULL
 CREATE TABLE QrSessions (
@@ -313,6 +331,11 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_WorkPlans_Student_Year
     CREATE UNIQUE INDEX UX_WorkPlans_Student_Year_Month ON WorkPlans(StudentId, Year, Month);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_WorkPlanDays_Plan_Date')
     CREATE UNIQUE INDEX UX_WorkPlanDays_Plan_Date ON WorkPlanDays(WorkPlanId, WorkDate);
+-- Bir bölümün aynı anda tek başkanı olur; bir kişi aynı anda tek bir yöneticilik görevi üstlenir
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_DepartmentManagers_ActiveChair')
+    CREATE UNIQUE INDEX UX_DepartmentManagers_ActiveChair ON DepartmentManagers(DepartmentId) WHERE IsActive = 1 AND ManagerRole = N'BolumBaskani';
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_DepartmentManagers_ActiveUser')
+    CREATE UNIQUE INDEX UX_DepartmentManagers_ActiveUser ON DepartmentManagers(UserId) WHERE IsActive = 1;
 IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_WorkPlans_Month')
     ALTER TABLE WorkPlans ADD CONSTRAINT CK_WorkPlans_Month CHECK (Month BETWEEN 1 AND 12);
 IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = 'CK_Students_TcNo')
@@ -327,7 +350,7 @@ GO
 
 -- ============================== 5. BAŞLANGIÇ VERİLERİ =================================
 -- Roller
-MERGE Roles AS t USING (VALUES (N'Dekanlik'),(N'BolumBaskani'),(N'Danisman'),(N'Ogrenci'),(N'FakulteSekreterligi')) AS s(RoleName)
+MERGE Roles AS t USING (VALUES (N'Dekanlik'),(N'BolumBaskani'),(N'BolumBaskanYardimcisi'),(N'Danisman'),(N'Ogrenci'),(N'FakulteSekreterligi')) AS s(RoleName)
 ON t.RoleName = s.RoleName WHEN NOT MATCHED THEN INSERT (RoleName) VALUES (s.RoleName);
 
 IF NOT EXISTS (SELECT 1 FROM Departments)
@@ -431,6 +454,29 @@ BEGIN
     INSERT INTO Advisors (UserId, DepartmentId, Title, FullName) VALUES (SCOPE_IDENTITY(), 1, N'Arş. Gör. Dr.', N'Mert Kaya');
 END
 
+-- Bölüm başkanları aynı zamanda öğretim elemanıdır: kendi danışmanlık kayıtları olur ve rol değiştirebilirler
+INSERT INTO Advisors (UserId, DepartmentId, Title, FullName)
+SELECT u.UserId, x.DepartmentId, x.Title, x.FullName
+FROM (VALUES (N'bolumbaskani@fakulte.edu.tr', 1, N'Prof. Dr.', N'Zeynep Arslan'),
+             (N'eem.baskan@fakulte.edu.tr', 2, N'Prof. Dr.', N'Kemal Aydın')) AS x(Email, DepartmentId, Title, FullName)
+JOIN Users u ON u.Email = x.Email
+WHERE NOT EXISTS (SELECT 1 FROM Advisors a WHERE a.UserId = u.UserId);
+
+-- Eski kurulumlardaki bölüm başkanı hesapları görevlendirme tablosuna aktarılır (yalnızca hiç kaydı olmayan bölümler)
+INSERT INTO DepartmentManagers (DepartmentId, UserId, ManagerRole)
+SELECT u.DepartmentId, MIN(u.UserId), N'BolumBaskani'
+FROM Users u
+WHERE u.RoleId = @rBas AND u.DepartmentId IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM DepartmentManagers m WHERE m.DepartmentId = u.DepartmentId)
+GROUP BY u.DepartmentId;
+
+-- Örnek bölüm başkan yardımcısı: Ahmet Yılmaz (öğretim elemanı + bölüm başkan yardımcısı)
+INSERT INTO DepartmentManagers (DepartmentId, UserId, ManagerRole)
+SELECT 1, u.UserId, N'BolumBaskanYardimcisi' FROM Users u
+WHERE u.Email = N'ahmet.hoca@fakulte.edu.tr'
+  AND NOT EXISTS (SELECT 1 FROM DepartmentManagers m WHERE m.UserId = u.UserId)
+  AND NOT EXISTS (SELECT 1 FROM DepartmentManagers m WHERE m.DepartmentId = 1 AND m.ManagerRole = N'BolumBaskanYardimcisi');
+
 -- Örnek öğrenciler (sıfırdan kurulumda)
 IF NOT EXISTS (SELECT 1 FROM Users WHERE Email = N'ali.yilmaz@ogr.fakulte.edu.tr')
 BEGIN
@@ -451,6 +497,20 @@ BEGIN
     VALUES (SCOPE_IDENTITY(), 2, 4, '33333333334', '213302015', N'Can', N'Öztürk', N'TR12 0001 0012 3456 7890 1234 56', N'0532 765 43 21', 2025, '2025-03-01', 10, 0);
 END
 GO
+
+-- Bölüm başkanının danışmanlığını yaptığı örnek öğrenci (iki rolün farklı ekran gördüğünü göstermek için)
+IF NOT EXISTS (SELECT 1 FROM Users WHERE Email = N'elif.sahin@ogr.fakulte.edu.tr')
+   AND NOT EXISTS (SELECT 1 FROM Students WHERE StudentNumber = '213301003' OR TcNo = '44444444440')
+BEGIN
+    INSERT INTO Users (RoleId, Email, PasswordHash)
+    SELECT RoleId, N'elif.sahin@ogr.fakulte.edu.tr', N'8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92' FROM Roles WHERE RoleName = N'Ogrenci';
+    INSERT INTO Students (UserId, DepartmentId, UnitId, TcNo, StudentNumber, FirstName, LastName, Iban, PhoneNumber, RegistrationYear, StartDate, TotalLeaveEntitlement, UsedLeaveDays)
+    VALUES (SCOPE_IDENTITY(), 1, 2, '44444444440', '213301003', N'Elif', N'Şahin', N'TR45 0001 0012 3456 7890 1234 57', N'0541 222 33 44', 2026, '2026-10-01', 10, 0);
+    INSERT INTO AdvisorAssignments (StudentId, AdvisorId, AssignedDate, IsActive)
+    SELECT s.StudentId, a.AdvisorId, GETDATE(), 1
+    FROM Students s CROSS JOIN Advisors a JOIN Users u ON u.UserId = a.UserId
+    WHERE s.StudentNumber = '213301003' AND u.Email = N'bolumbaskani@fakulte.edu.tr';
+END
 
 -- Danışman ataması olmayan örnek öğrencilere atama
 INSERT INTO AdvisorAssignments (StudentId, AdvisorId, AssignedDate, IsActive)

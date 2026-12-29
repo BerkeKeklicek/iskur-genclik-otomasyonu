@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 using IskurOtomasyon.Models;
 
@@ -15,18 +16,46 @@ namespace IskurOtomasyon.Controllers
             _context = context;
         }
 
-        private static readonly string[] AdminRoles = { "Dekanlik", "FakulteSekreterligi", "BolumBaskani", "Danisman" };
+        private static readonly string[] AdminRoles = { "Dekanlik", "FakulteSekreterligi", UserRoles.Chair, UserRoles.DeputyChair, UserRoles.Advisor };
         private static bool IsAdminRole(string? role) => role != null && AdminRoles.Contains(role);
         private static bool IsDeanOrSec(string? role) => role == "Dekanlik" || role == "FakulteSekreterligi";
 
-        // Rol bazlı veri erişim sınırı (Madde 2 & 11): Dekanlık/Sekreterlik tüm öğrenciler, Bölüm Başkanı kendi bölümü,
+        // Bölüm başkanlığı / yardımcılığı görevi oturum açıkken sona erdirilirse o rol hemen düşer;
+        // kullanıcı kalan rolüyle devam eder, başka rolü yoksa oturumu kapatılır.
+        public override async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+        {
+            var role = HttpContext.Session.GetString("RoleName");
+            var userId = HttpContext.Session.GetInt32("UserId");
+            if (UserRoles.IsDepartmentManager(role) && userId.HasValue)
+            {
+                var deptId = HttpContext.Session.GetInt32("DepartmentId");
+                var roles = await UserRoles.GetForUserAsync(_context, userId.Value);
+                if (!roles.Any(r => r.RoleName == role && r.DepartmentId == deptId))
+                {
+                    if (roles.Count == 0)
+                    {
+                        HttpContext.Session.Clear();
+                    }
+                    else
+                    {
+                        UserRoles.Activate(HttpContext.Session, roles[0]);
+                        TempData["AdminError"] = $"{UserRoles.Label(role)} göreviniz sona erdiği için {roles[0].Label} rolüne geçirildiniz.";
+                    }
+                    context.Result = RedirectToAction("Login", "Account");
+                    return;
+                }
+            }
+            await next();
+        }
+
+        // Rol bazlı veri erişim sınırı (Madde 2 & 11): Dekanlık/Sekreterlik tüm öğrenciler, Bölüm Başkanı ve Yardımcısı kendi bölümü,
         // Danışman yalnızca kendisine aktif olarak atanmış öğrenciler. Kapsam belirlenemezse hiçbir kayıt döndürülmez.
         private async Task<IQueryable<Student>> ScopedStudentsAsync(string? role)
         {
             var q = _context.Students.AsQueryable();
             if (IsDeanOrSec(role)) return q;
 
-            if (role == "BolumBaskani")
+            if (UserRoles.IsDepartmentManager(role))
             {
                 var deptId = HttpContext.Session.GetInt32("DepartmentId");
                 return deptId.HasValue ? q.Where(s => s.DepartmentId == deptId.Value) : q.Where(s => false);
@@ -90,7 +119,7 @@ namespace IskurOtomasyon.Controllers
                 .Include(s => s.User)
                 .AsQueryable();
 
-            if (role == "BolumBaskani" && sessionDepartmentId.HasValue)
+            if (UserRoles.IsDepartmentManager(role) && sessionDepartmentId.HasValue)
             {
                 departmentId = sessionDepartmentId.Value;
             }
@@ -272,7 +301,7 @@ namespace IskurOtomasyon.Controllers
             ViewBag.Departments = await _context.Departments.OrderBy(d => d.DepartmentName).ToListAsync();
             ViewBag.Units = await _context.Units.OrderBy(u => u.UnitName).ToListAsync();
             var advisorsQuery = _context.Advisors.Include(a => a.Department).AsQueryable();
-            if (role == "BolumBaskani" && sessionDepartmentId.HasValue)
+            if (UserRoles.IsDepartmentManager(role) && sessionDepartmentId.HasValue)
                 advisorsQuery = advisorsQuery.Where(a => a.DepartmentId == sessionDepartmentId.Value);
             ViewBag.Advisors = await advisorsQuery.OrderBy(a => a.FullName).ToListAsync();
             ViewBag.Assignments = activeAssignments;
@@ -298,6 +327,17 @@ namespace IskurOtomasyon.Controllers
             ViewBag.Search = search;
 
             ViewBag.RoleName = role;
+            ViewBag.UserRoles = await UserRoles.GetForUserAsync(_context, currentUserId ?? 0);
+
+            // Bölüm başkanı ve yardımcıları: bölüm yöneticileri yalnızca kendi bölümünün kayıtlarını görür
+            if (role != UserRoles.Advisor)
+            {
+                var managersQuery = _context.DepartmentManagers.Include(m => m.User).Include(m => m.Department).AsQueryable();
+                if (!IsDeanOrSec(role))
+                    managersQuery = managersQuery.Where(m => m.DepartmentId == sessionDepartmentId);
+                ViewBag.DepartmentManagers = await managersQuery
+                    .OrderByDescending(m => m.IsActive).ThenByDescending(m => m.StartDate).ToListAsync();
+            }
             ViewBag.Email = HttpContext.Session.GetString("Email");
             ViewBag.SessionDepartmentId = sessionDepartmentId;
             ViewBag.ActiveQrToken = SystemRulesAndSecurity.GetDynamicQrToken();
@@ -363,11 +403,11 @@ namespace IskurOtomasyon.Controllers
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
             if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
-            if (!IsDeanOrSec(role) && role != "BolumBaskani")
+            if (!IsDeanOrSec(role) && !UserRoles.IsDepartmentManager(role))
                 return Forbidden("Öğrenci kaydı oluşturma yetkisi Dekanlık, Fakülte Sekreterliği ve Bölüm Başkanlığına aittir.");
 
             // Bölüm başkanı yalnızca kendi bölümüne öğrenci ekleyebilir; birim ataması Dekanlık yetkisindedir (Madde 2.1 & 2.2)
-            if (role == "BolumBaskani")
+            if (UserRoles.IsDepartmentManager(role))
             {
                 departmentId = HttpContext.Session.GetInt32("DepartmentId") ?? 0;
                 unitId = null;
@@ -403,7 +443,7 @@ namespace IskurOtomasyon.Controllers
                 var adv = await _context.Advisors.FindAsync(advisorId.Value);
                 if (adv == null)
                     return Forbidden("Seçilen danışman bulunamadı.");
-                if (role == "BolumBaskani" && adv.DepartmentId != departmentId)
+                if (UserRoles.IsDepartmentManager(role) && adv.DepartmentId != departmentId)
                     return Forbidden("Bölüm başkanı yalnızca kendi bölümündeki danışmanları atayabilir.");
             }
 
@@ -516,7 +556,7 @@ namespace IskurOtomasyon.Controllers
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
             if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
-            if (!IsDeanOrSec(role) && role != "BolumBaskani")
+            if (!IsDeanOrSec(role) && !UserRoles.IsDepartmentManager(role))
                 return Forbidden("Birim ve danışman atama yetkisi Dekanlık/Fakülte Sekreterliği ve Bölüm Başkanlığına aittir (Madde 2.1 & 2.2).");
 
             var student = await _context.Students.FindAsync(studentId);
@@ -534,7 +574,7 @@ namespace IskurOtomasyon.Controllers
                 var adv = await _context.Advisors.FindAsync(advisorId.Value);
                 if (adv == null)
                     return Forbidden("Seçilen danışman bulunamadı.");
-                if (role == "BolumBaskani" && adv.DepartmentId != student.DepartmentId)
+                if (UserRoles.IsDepartmentManager(role) && adv.DepartmentId != student.DepartmentId)
                     return Forbidden("Bölüm başkanı yalnızca kendi bölümündeki danışmanları atayabilir.");
             }
 
@@ -791,7 +831,7 @@ namespace IskurOtomasyon.Controllers
             var role = HttpContext.Session.GetString("RoleName");
             var currentUserId = HttpContext.Session.GetInt32("UserId");
             if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
-            if (role != "BolumBaskani" && !IsDeanOrSec(role))
+            if (!UserRoles.IsDepartmentManager(role) && !IsDeanOrSec(role))
                 return Forbidden("Devamsızlık bildirimini Dekanlığa sevk etme yetkisi Bölüm Başkanlığına aittir (Madde 2.2).");
 
             var report = await _context.LeaveRequests
@@ -809,7 +849,7 @@ namespace IskurOtomasyon.Controllers
                 report.ApprovalDate = DateTime.Now;
                 if (!string.IsNullOrWhiteSpace(chairNote))
                 {
-                    report.Reason += $" | [Bölüm Başkanı İnceleme Notu: {chairNote.Trim()}]";
+                    report.Reason += $" | [{UserRoles.Label(role)} İnceleme Notu: {chairNote.Trim()}]";
                 }
 
                 _context.AuditLogs.Add(new AuditLog
@@ -1140,6 +1180,109 @@ namespace IskurOtomasyon.Controllers
             return RedirectToAction("Index");
         }
 
+        // 11b. Bölüm Başkanı ve Yardımcılarını Belirleme: başkanı Dekanlık/Sekreterlik atar,
+        // yardımcıları Dekanlık/Sekreterlik veya bölümün başkanı belirler. Eski görev kaydı tarihçede korunur.
+        [HttpPost]
+        public async Task<IActionResult> AssignDepartmentManager(int departmentId, int advisorId, string managerRole)
+        {
+            var role = HttpContext.Session.GetString("RoleName");
+            var currentUserId = HttpContext.Session.GetInt32("UserId");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
+            if (!UserRoles.IsDepartmentManager(managerRole))
+                return Forbidden("Geçersiz görev türü.");
+            if (!CanManageDuty(role, departmentId, managerRole))
+                return Forbidden("Bölüm başkanını yalnızca Dekanlık/Fakülte Sekreterliği, yardımcıları ise Dekanlık/Fakülte Sekreterliği veya bölümün başkanı belirleyebilir.");
+
+            var department = await _context.Departments.FindAsync(departmentId);
+            var advisor = await _context.Advisors.Include(a => a.User).FirstOrDefaultAsync(a => a.AdvisorId == advisorId);
+            if (department == null || advisor?.User == null || !advisor.User.IsActive)
+                return Forbidden("Lütfen geçerli bir bölüm ve öğretim elemanı seçiniz.");
+            if (advisor.DepartmentId != departmentId)
+                return Forbidden("Bölüm başkanı ve yardımcıları yalnızca o bölümün öğretim elemanları arasından seçilebilir.");
+
+            string person = $"{advisor.Title} {advisor.FullName}".Trim();
+            var activeDuties = await _context.DepartmentManagers
+                .Where(m => m.IsActive && (m.DepartmentId == departmentId || m.UserId == advisor.UserId))
+                .ToListAsync();
+            var personDuty = activeDuties.FirstOrDefault(m => m.UserId == advisor.UserId);
+
+            if (personDuty != null && personDuty.ManagerRole == managerRole && personDuty.DepartmentId == departmentId)
+                return Forbidden($"{person} zaten bu bölümün {UserRoles.Label(managerRole).ToLower(TrCulture)} olarak görevli.");
+            // Başkan kendini yardımcılığa düşürüp bölümü başkansız bırakamaz
+            if (personDuty != null && personDuty.ManagerRole == UserRoles.Chair && managerRole == UserRoles.DeputyChair)
+                return Forbidden($"{person} şu anda bölüm başkanı. Yardımcı olarak görevlendirmek için önce yeni bölüm başkanını atayınız.");
+            if (managerRole == UserRoles.DeputyChair
+                && activeDuties.Count(m => m.DepartmentId == departmentId && m.ManagerRole == UserRoles.DeputyChair) >= UserRoles.MaxDeputiesPerDepartment)
+                return Forbidden($"Bir bölümde en fazla {UserRoles.MaxDeputiesPerDepartment} bölüm başkan yardımcısı görev yapabilir. Önce mevcut görevlerden birini sonlandırınız.");
+
+            // Kişinin önceki görevi ve (başkan değişiyorsa) eski başkanın görevi sonlandırılır.
+            // Benzersizlik kısıtı nedeniyle eski kayıtlar yeni kayıttan önce kapatılır; ikisi tek işlemde (transaction) yapılır.
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            foreach (var duty in activeDuties.Where(m => m.UserId == advisor.UserId
+                         || (managerRole == UserRoles.Chair && m.ManagerRole == UserRoles.Chair)))
+            {
+                duty.IsActive = false;
+                duty.EndDate = DateTime.Now;
+            }
+            await _context.SaveChangesAsync();
+
+            _context.DepartmentManagers.Add(new DepartmentManager
+            {
+                DepartmentId = departmentId,
+                UserId = advisor.UserId,
+                ManagerRole = managerRole,
+                StartDate = DateTime.Now,
+                AssignedByUserId = currentUserId
+            });
+            _context.AuditLogs.Add(new AuditLog
+            {
+                UserId = currentUserId,
+                Action = "Bölüm Yöneticisi Atama",
+                Details = $"{person}, {department.DepartmentName} için {UserRoles.Label(managerRole)} olarak görevlendirildi.",
+                CreatedAt = DateTime.Now
+            });
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            TempData["AdminSuccess"] = $"{person}, {department.DepartmentName} için {UserRoles.Label(managerRole)} olarak görevlendirildi.";
+            return RedirectToAction("Index");
+        }
+
+        [HttpPost]
+        public async Task<IActionResult> EndDepartmentManager(int departmentManagerId)
+        {
+            var role = HttpContext.Session.GetString("RoleName");
+            var currentUserId = HttpContext.Session.GetInt32("UserId");
+            if (!IsAdminRole(role)) return RedirectToAction("Login", "Account");
+
+            var duty = await _context.DepartmentManagers
+                .Include(m => m.User).Include(m => m.Department)
+                .FirstOrDefaultAsync(m => m.DepartmentManagerId == departmentManagerId && m.IsActive);
+            if (duty == null) return Forbidden("Aktif görev kaydı bulunamadı.");
+            if (!CanManageDuty(role, duty.DepartmentId, duty.ManagerRole))
+                return Forbidden("Bu görevi sonlandırma yetkiniz bulunmuyor.");
+
+            duty.IsActive = false;
+            duty.EndDate = DateTime.Now;
+            _context.AuditLogs.Add(new AuditLog
+            {
+                UserId = currentUserId,
+                Action = "Bölüm Yöneticisi Görev Sonu",
+                Details = $"{duty.User?.Email} kullanıcısının {duty.Department?.DepartmentName} {UserRoles.Label(duty.ManagerRole)} görevi sonlandırıldı.",
+                CreatedAt = DateTime.Now
+            });
+            await _context.SaveChangesAsync();
+            TempData["AdminSuccess"] = $"{duty.Department?.DepartmentName} {UserRoles.Label(duty.ManagerRole)} görevi sonlandırıldı; kayıt tarihçede korundu.";
+            return RedirectToAction("Index");
+        }
+
+        private static readonly System.Globalization.CultureInfo TrCulture = new("tr-TR");
+
+        private bool CanManageDuty(string? role, int departmentId, string managerRole) =>
+            IsDeanOrSec(role)
+            || (role == UserRoles.Chair && managerRole == UserRoles.DeputyChair
+                && HttpContext.Session.GetInt32("DepartmentId") == departmentId);
+
         // 12. 11 Hazır Rapor Şablonu ile Aylık / Yıllık Çalışma Saati ve Puantaj Raporu Excel / CSV Dışa Aktarma (Madde 2.1, 7 & 10)
         [HttpGet]
         public async Task<IActionResult> ExportReportCsv(
@@ -1343,6 +1486,7 @@ namespace IskurOtomasyon.Controllers
                 Departments = await _context.Departments.ToListAsync(),
                 Units = await _context.Units.ToListAsync(),
                 Advisors = await _context.Advisors.ToListAsync(),
+                DepartmentManagers = await _context.DepartmentManagers.ToListAsync(),
                 Students = await _context.Students.ToListAsync(),
                 AdvisorAssignments = await _context.AdvisorAssignments.ToListAsync(),
                 WorkPlans = await _context.WorkPlans.Include(w => w.Days).ToListAsync(),

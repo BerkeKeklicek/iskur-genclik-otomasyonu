@@ -32,6 +32,7 @@ namespace IskurOtomasyon.Models
         public DbSet<ExamPeriod> ExamPeriods { get; set; }
         public DbSet<ProgramPeriod> ProgramPeriods { get; set; }
         public DbSet<LeaveRequestHistory> LeaveRequestHistories { get; set; }
+        public DbSet<DepartmentManager> DepartmentManagers { get; set; }
     }
 
     // 2. Güvenlik, 30 Saniyelik Dinamik Karekod (TOTP) ve Sistem Parametreleri Yardımcı Sınıfı
@@ -313,7 +314,7 @@ namespace IskurOtomasyon.Models
         public string PasswordHash { get; set; } = string.Empty;
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; } = DateTime.Now;
-        public int? DepartmentId { get; set; }          // Bölüm başkanının sorumlu olduğu bölüm (Madde 2.2)
+        public int? DepartmentId { get; set; }          // Eski kurulumlardaki bölüm başkanı bilgisi; güncel kayıt DepartmentManagers tablosundadır
         public int FailedLoginCount { get; set; } = 0;  // Hatalı giriş sayacı (Madde 11)
         public DateTime? LockoutUntil { get; set; }     // Hesap kilit süresi (Madde 11)
         public DateTime? LastLoginAt { get; set; }
@@ -337,6 +338,27 @@ namespace IskurOtomasyon.Models
 
         [ForeignKey("DepartmentId")]
         public virtual Department? Department { get; set; }
+    }
+
+    // Bölüm başkanı ve başkan yardımcısı görevlendirmeleri; biten görevler silinmez, tarihçe olarak korunur
+    [Table("DepartmentManagers")]
+    public class DepartmentManager
+    {
+        [Key]
+        public int DepartmentManagerId { get; set; }
+        public int DepartmentId { get; set; }
+        public int UserId { get; set; }
+        public string ManagerRole { get; set; } = UserRoles.Chair;
+        public DateTime StartDate { get; set; } = DateTime.Now;
+        public DateTime? EndDate { get; set; }
+        public bool IsActive { get; set; } = true;
+        public int? AssignedByUserId { get; set; }
+
+        [ForeignKey("DepartmentId")]
+        public virtual Department? Department { get; set; }
+
+        [ForeignKey("UserId")]
+        public virtual User? User { get; set; }
     }
 
     [Table("Students")]
