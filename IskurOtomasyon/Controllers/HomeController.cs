@@ -6,15 +6,8 @@ namespace IskurOtomasyon.Controllers;
 
 public class HomeController : Controller
 {
-    public IActionResult Index()
-    {
-        return View();
-    }
-
-    public IActionResult Privacy()
-    {
-        return View();
-    }
+    // Uygulamanın başlangıç sayfası giriş ekranıdır
+    public IActionResult Index() => RedirectToAction("Login", "Account");
 
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
     public IActionResult Error()

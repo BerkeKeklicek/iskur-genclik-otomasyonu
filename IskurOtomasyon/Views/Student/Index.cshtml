@@ -160,7 +160,7 @@
                         <span class="badge bg-success-subtle text-success border ms-auto" style="font-size: 10px;">30sn</span>
                     </a>
                     <a href="#izinTalepSection" class="sidebar-nav-link">
-                        <i class="bi bi-calendar2-plus"></i> İzin Talebi & 10 Gün Kota
+                        <i class="bi bi-calendar2-plus"></i> İzin Talebi & @Model.TotalLeaveEntitlement Gün Kota
                         <span class="badge @(isLeaveNearLimit ? "bg-danger-subtle text-danger" : "bg-primary-subtle text-primary") border ms-auto tabular-nums" style="font-size: 10px;">@remainingLeaveDays Gün</span>
                     </a>
                     <a href="#gorevlerSection" class="sidebar-nav-link">
@@ -255,10 +255,10 @@
                         <div class="kpi-card">
                             <span class="kpi-label">PLANLANAN / GERÇEKLEŞEN SAAT</span>
                             <div class="kpi-value my-1 tabular-nums">
-                                @totalCompletedHours.ToString("0.#") <span class="fs-6 text-muted fw-normal">/ @totalPlannedHours.ToString("0.#") Saat</span>
+                                @totalCompletedHours.ToString("0.##") <span class="fs-6 text-muted fw-normal">/ @totalPlannedHours.ToString("0.##") Saat</span>
                             </div>
                             <div class="small text-muted tabular-nums">
-                                Tam Gün: 7.5 Sa • Yarım Gün: 3.75 Sa
+                                Tam Gün: 7,5 Sa • Yarım Gün: 3,75 Sa
                             </div>
                         </div>
                     </div>
@@ -356,9 +356,9 @@
                             <div class="col-md-6">
                                 <label class="form-label small fw-semibold">Çalışma Zaman Dilimi (Tam Gün / Yarım Gün / Ders Durumu - Madde 4.1)</label>
                                 <select id="defaultSlotType" name="defaultSlotType" class="form-select form-select-inst" onchange="updateCalendarVisualMode()">
-                                    <option value="TamGun">Tam Gün Çalışma (08:30 - 17:00 • 7.5 Saat) [Yeşil]</option>
-                                    <option value="OgledenOnce">Yarım Gün: Öğleden Önce (08:30 - 12:15 • 3.75 Saat) [Yeşil]</option>
-                                    <option value="OgledenSonra">Yarım Gün: Öğleden Sonra (13:15 - 17:00 • 3.75 Saat) [Yeşil]</option>
+                                    <option value="TamGun">Tam Gün Çalışma (08:30 - 17:00 • 7,5 Saat) [Yeşil]</option>
+                                    <option value="OgledenOnce">Yarım Gün: Öğleden Önce (08:30 - 12:15 • 3,75 Saat) [Yeşil]</option>
+                                    <option value="OgledenSonra">Yarım Gün: Öğleden Sonra (13:15 - 17:00 • 3,75 Saat) [Yeşil]</option>
                                     <option value="DersUyarisi">Ders Bulunan / Zorunlu Gün Seçimi (Açıklama Zorunlu) [Sarı]</option>
                                 </select>
                             </div>
@@ -372,7 +372,7 @@
                                 </span>
                                 <div class="d-flex gap-2 align-items-center">
                                     <span id="weeklyRuleStatus" class="badge bg-info-subtle text-primary border" style="font-size: 11px;">
-                                        Haftalık Kural: En az 1, En fazla 3 Gün
+                                        Haftalık Kural: En az @IskurOtomasyon.Models.SystemRulesAndSecurity.MinDaysPerWeek, En fazla @IskurOtomasyon.Models.SystemRulesAndSecurity.MaxDaysPerWeek Gün
                                     </span>
                                     <span id="selectedDaysBadge" class="badge bg-primary text-white tabular-nums" style="font-size: 11.5px;">
                                         Seçilen: 0 Gün (0 Saat)
@@ -421,7 +421,7 @@
                                     <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
                                         <i class="bi bi-qr-code-scan text-primary me-1"></i> Dinamik Karekod ile Devam Takibi (Madde 6)
                                     </h6>
-                                    <span class="text-muted" style="font-size: 11.5px;">Her 30 saniyede bir yenilenen karekodu okutarak günlük yoklama kaydı oluşturun</span>
+                                    <span class="text-muted" style="font-size: 11.5px;">Her 30 saniyede bir yenilenen karekodun kodunu girerek günlük yoklama kaydı oluşturun</span>
                                 </div>
                                 <span class="badge bg-success-subtle text-success border">30sn Canlı QR</span>
                             </div>
@@ -463,12 +463,12 @@
                                             <div id="qrProgressBar" class="progress-bar bg-primary" style="width: 100%; transition: width 0.9s linear;"></div>
                                         </div>
                                         <p class="text-muted mb-2" style="font-size: 11.5px; line-height: 1.35;">
-                                            Görev biriminizdeki yetkili terminalinde görüntülenen karekodu okutun veya altındaki <strong>ISK-XXXXXX</strong> kodunu girin. Kod 30 saniyede yenilenir; yalnızca çalışma planınızdaki günlerde ve günde bir kez devam kaydı oluşturulabilir.
+                                            Görev biriminizdeki yetkili terminalinde görüntülenen karekodun altındaki <strong>ISK-XXXXXX</strong> kodunu girin. Kod 30 saniyede yenilenir; yalnızca çalışma planınızdaki günlerde ve günde bir kez devam kaydı oluşturulabilir.
                                         </p>
                                         <form method="post" asp-action="CheckInWithQr" class="d-flex gap-2">
                                             <input type="text" id="qrTokenInput" name="qrToken" maxlength="12" placeholder="ISK-XXXXXX" autocomplete="off" class="form-control form-control-inst tabular-nums fw-bold" style="max-width: 135px;" required />
                                             <button type="submit" class="btn-iskur-primary w-100">
-                                                <i class="bi bi-camera-fill me-1"></i> Karekodu Okut & Yoklama Ver
+                                                <i class="bi bi-qr-code me-1"></i> Kodu Doğrula & Yoklama Ver
                                             </button>
                                         </form>
                                     </div>
@@ -726,7 +726,7 @@
                             <div class="pt-2 border-top">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <span class="small fw-bold" style="color: #0F172A;">İletişim & IBAN Güncelle</span>
-                                    <span class="badge bg-light text-secondary border" style="font-size: 10px;">Form CRUD</span>
+                                    <span class="badge bg-light text-secondary border" style="font-size: 10px;">Kendi Bilgileriniz</span>
                                 </div>
                                 <form method="post" asp-action="UpdateProfile">
                                     <div class="mb-2">
@@ -805,7 +805,7 @@
                                         }
                                         @foreach (var plan in workPlans)
                                         {
-                                            double planHours = plan.Days.Sum(d => d.IsHalfDay ? 3.75 : 7.5);
+                                            double planHours = plan.Days.Sum(d => IskurOtomasyon.Models.SystemRulesAndSecurity.HoursForPlanDay(d));
                                             <tr>
                                                 <td class="fw-bold tabular-nums" style="color: #0F172A;">
                                                     <div>@plan.Year / @ayAdlari[plan.Month]</div>
@@ -813,7 +813,7 @@
                                                 </td>
                                                 <td class="tabular-nums fw-semibold">
                                                     <div>@plan.Days.Count Gün</div>
-                                                    <span class="text-primary small">@planHours.ToString("0.#") Saat</span>
+                                                    <span class="text-primary small">@planHours.ToString("0.##") Saat</span>
                                                 </td>
                                                 <td>
                                                     @if (plan.Status == "Onaylandi")
@@ -857,7 +857,7 @@
                     <strong>SQL Server (IskurOtomasyonDB) Bağlı</strong> • Öğrenci Oturumu: @Model.StudentNumber
                 </div>
                 <div>
-                    © 2026 Teknoloji Fakültesi İŞKUR Otomasyonu — Tam Sürüm
+                    © 2026 Teknoloji Fakültesi İŞKUR Otomasyonu
                 </div>
             </footer>
         </main>
@@ -1022,9 +1022,9 @@
             const isYellowMode = (slotType === "DersUyarisi");
             const isHalfDay = (slotType === "OgledenOnce" || slotType === "OgledenSonra");
 
-            let slotLabel = "Tam Gün (7.5 Sa)";
-            if (slotType === "OgledenOnce") slotLabel = "Yarım: Ö.Önce (3.75 Sa)";
-            else if (slotType === "OgledenSonra") slotLabel = "Yarım: Ö.Sonra (3.75 Sa)";
+            let slotLabel = "Tam Gün (7,5 Sa)";
+            if (slotType === "OgledenOnce") slotLabel = "Yarım: Ö.Önce (3,75 Sa)";
+            else if (slotType === "OgledenSonra") slotLabel = "Yarım: Ö.Sonra (3,75 Sa)";
             else if (slotType === "DersUyarisi") slotLabel = "Ders/Açıklama Günü";
 
             const cells = document.querySelectorAll("#colorCalendarGrid .cal-day-cell[data-iso-date]");
@@ -1076,7 +1076,7 @@
 
             const badge = document.getElementById("selectedDaysBadge");
             if (badge) {
-                badge.textContent = `Seçilen: ${sorted.length} Gün (${totalHrs} Saat)`;
+                badge.textContent = `Seçilen: ${sorted.length} Gün (${totalHrs.toLocaleString('tr-TR')} Saat)`;
             }
         }
 

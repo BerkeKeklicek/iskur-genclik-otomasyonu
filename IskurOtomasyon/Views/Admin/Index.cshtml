@@ -458,8 +458,9 @@
                                         .ThenByDescending(wp => wp.Month)
                                         .FirstOrDefault();
 
-                                    double stPlannedHours = displayedPlan?.Days.Sum(d => IskurOtomasyon.Models.SystemRulesAndSecurity.HoursForPlanDay(d)) ?? 0;
-                                    // Gerçekleşen devam, gösterilen plan dönemiyle aynı yıl/ay filtresine göre hesaplanır
+                                    var stPlanDays = studentPlansQuery.SelectMany(wp => wp.Days).ToList(); // planlanan ve gerçekleşen aynı dönemi kapsar
+                                    double stPlannedHours = stPlanDays.Sum(d => IskurOtomasyon.Models.SystemRulesAndSecurity.HoursForPlanDay(d));
+                                    // Gerçekleşen devam, planlanan günlerle aynı yıl/ay filtresine göre hesaplanır
                                     var stAttList = attendances.Where(a => a.StudentId == item.StudentId
                                         && (!(selYear > 0) || a.AttendanceDate.Year == selYear)
                                         && (!(selMonth > 0) || a.AttendanceDate.Month == selMonth)).ToList();
@@ -518,10 +519,10 @@
                                         </td>
                                         <td class="tabular-nums">
                                             <div class="fw-semibold" style="font-size: 12.5px; color: #0F172A;">
-                                                Plan: @(displayedPlan?.Days.Count ?? 0) Gün (@stPlannedHours.ToString("0.#") Sa)
+                                                Plan: @stPlanDays.Count Gün (@stPlannedHours.ToString("0.##") Sa)
                                             </div>
                                             <div class="small" style="color: #059669;">
-                                                Gerçekleşen QR: @stAttCount Gün (@stActualHours.ToString("0.#") Sa)
+                                                Gerçekleşen QR: @stAttCount Gün (@stActualHours.ToString("0.##") Sa)
                                             </div>
                                         </td>
                                         <td class="tabular-nums">
@@ -691,7 +692,7 @@
                             <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
-                                        <i class="bi bi-clock-history text-primary me-1"></i> Günlük, Aylık ve Yıllık Devam Kayıtları (`Attendances`)
+                                        <i class="bi bi-clock-history text-primary me-1"></i> Günlük, Aylık ve Yıllık Devam Kayıtları
                                     </h6>
                                     <span class="text-muted" style="font-size: 11.5px;">Karekod ile oluşturulan veya yetkili tarafından düzeltme nedeniyle kaydedilen yoklamalar</span>
                                 </div>
@@ -836,7 +837,7 @@
                             <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
                                 <div>
                                     <h6 class="fw-bold mb-0" style="color: #0F172A; font-size: 15px;">
-                                        <i class="bi bi-bell-fill text-danger me-1"></i> Devamsızlık Bildirimleri (Danışman -> Bölüm Bşk. -> Dekanlık)
+                                        <i class="bi bi-bell-fill text-danger me-1"></i> Devamsızlık Bildirimleri (Danışman → Bölüm Bşk. → Dekanlık)
                                     </h6>
                                     <span class="text-muted" style="font-size: 11.5px;">Öğrencinin gelmediği günlerin Bölüm Başkanına ve Dekanlığa bildirilmesi</span>
                                 </div>
@@ -1128,9 +1129,9 @@
                                             <div class="text-muted" style="font-size: 11px;">@(st.Unit?.UnitName ?? "Atanmadı")</div>
                                         </td>
                                         <td class="tabular-nums">@periodStr</td>
-                                        <td class="tabular-nums fw-semibold">@pDayCount Gün (@pHours.ToString("0.#") Sa)</td>
+                                        <td class="tabular-nums fw-semibold">@pDayCount Gün (@pHours.ToString("0.##") Sa)</td>
                                         <td class="tabular-nums fw-bold" style="color: #059669;">@aDayCount Gün</td>
-                                        <td class="tabular-nums fw-bold" style="color: #0F355C;">@aHours.ToString("0.#") Saat</td>
+                                        <td class="tabular-nums fw-bold" style="color: #0F355C;">@aHours.ToString("0.##") Saat</td>
                                         <td class="tabular-nums">@leaveDaysInPeriod Gün <span class="text-muted" style="font-size: 10.5px;">(Toplam: @st.UsedLeaveDays)</span></td>
                                     </tr>
                                 }
@@ -1420,7 +1421,7 @@
                     <strong>SQL Server (IskurOtomasyonDB) Bağlı</strong> • Aktif Rol: @roleLabel
                 </div>
                 <div>
-                    © 2026 Teknoloji Fakültesi İŞKUR Otomasyonu — Tam Sürüm
+                    © 2026 Teknoloji Fakültesi İŞKUR Otomasyonu
                 </div>
             </footer>
         </main>

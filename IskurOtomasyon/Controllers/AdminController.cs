@@ -86,6 +86,10 @@ namespace IskurOtomasyon.Controllers
 
         private static string CsvCell(string? value) => "\"" + (value ?? "").Replace("\"", "\"\"") + "\"";
 
+        // Excel uzun numaraları 9E+10 biçiminde göstermesin diye yalnızca rakamdan oluşan değer metin olarak yazılır
+        private static string CsvNumberText(string? value) =>
+            !string.IsNullOrEmpty(value) && value.All(char.IsDigit) ? CsvCell($"=\"{value}\"") : CsvCell(value);
+
         // 1. Yönetim Paneli Ana Ekranı (Rol Bazlı Yetki Sınırları, Çok Kriterli Filtreleme ve Tüm Modüller)
         [HttpGet]
         public async Task<IActionResult> Index(
@@ -375,7 +379,7 @@ namespace IskurOtomasyon.Controllers
                 {
                     UserId = userId,
                     Action = "Çalışma Planı Onaylama",
-                    Details = $"{plan.Student?.FirstName} {plan.Student?.LastName} ait {plan.Year}/{plan.Month}. ay çalışma planı ({role} tarafından) onaylandı.",
+                    Details = $"{plan.Student?.FirstName} {plan.Student?.LastName} ait {plan.Year}/{plan.Month}. ay çalışma planı ({UserRoles.ShortLabel(role)} tarafından) onaylandı.",
                     CreatedAt = DateTime.Now
                 });
 
@@ -618,7 +622,7 @@ namespace IskurOtomasyon.Controllers
             {
                 UserId = currentUserId,
                 Action = "Birim / Danışman Atama Güncelleme",
-                Details = $"{student.FirstName} {student.LastName} ({student.StudentNumber}) için atama bilgileri ({role}) güncellendi (Geçmiş danışmanlık tarihçesi korundu).",
+                Details = $"{student.FirstName} {student.LastName} ({student.StudentNumber}) için atama bilgileri ({UserRoles.ShortLabel(role)}) güncellendi (Geçmiş danışmanlık tarihçesi korundu).",
                 CreatedAt = DateTime.Now
             });
 
@@ -805,7 +809,7 @@ namespace IskurOtomasyon.Controllers
                 StartDate = absenceDate.Date,
                 EndDate = absenceDate.Date,
                 LeaveType = SystemRulesAndSecurity.AbsenceReportLeaveType,
-                Reason = $"[{role} Bildirimi]: {description.Trim()}",
+                Reason = $"[{UserRoles.ShortLabel(role)} Bildirimi]: {description.Trim()}",
                 Status = role == "Danisman" ? "BolumBaskaninda" : "DekanligaSevk",
                 RequestedAt = DateTime.Now,
                 ApprovedByUserId = currentUserId
@@ -1004,7 +1008,7 @@ namespace IskurOtomasyon.Controllers
                 // Düzeltme nedeni, düzeltmeyi yapan kullanıcı, tarih ve ilk giriş saati saklanır (Madde 6)
                 existingAtt.OriginalCheckInTime ??= existingAtt.CheckInTime;
                 existingAtt.CheckInTime = parsedTime;
-                existingAtt.VerificationMethod = $"Düzeltme ({role}): {correctionReason}";
+                existingAtt.VerificationMethod = $"Düzeltme ({UserRoles.ShortLabel(role)}): {correctionReason}";
                 existingAtt.IsCorrected = true;
                 existingAtt.CorrectionReason = correctionReason;
                 existingAtt.CorrectedByUserId = currentUserId;
@@ -1018,7 +1022,7 @@ namespace IskurOtomasyon.Controllers
                     StudentId = studentId,
                     AttendanceDate = attendanceDate.Date,
                     CheckInTime = parsedTime,
-                    VerificationMethod = $"Yetkili Girişi ({role}): {correctionReason}",
+                    VerificationMethod = $"Yetkili Girişi ({UserRoles.ShortLabel(role)}): {correctionReason}",
                     RecordedByUserId = currentUserId,
                     WorkPlanDayId = plannedDay?.WorkPlanDayId,
                     IsCorrected = true,
@@ -1374,10 +1378,10 @@ namespace IskurOtomasyon.Controllers
 
             var sb = new StringBuilder();
             // Rapor Başlığı ve Madde 2.1 & 7'de zorunlu kılınan tüm sütunlar:
-            sb.AppendLine("Rapor Turu;T.C. Kimlik No;Ogrenci No;Ad Soyad;IBAN;Bolum;Calistigi Birim;Danisman Ogretim Elemani;Ilgili Yil ve Ay;Planlanan Calisma Gunleri;Gerceklesen Calisma Gunu (QR);Toplam Planlanan Saat;Toplam Gerceklesen Saat;Kullanilan Izin Gunu;Kalan Izin Hakki;Tamamlanan Gorev Sayisi;Program Durumu;Donemdeki Izinli Gun Sayisi;Devamsizlik Bildirimi Sayisi");
+            sb.AppendLine("Rapor Türü;T.C. Kimlik No;Öğrenci No;Ad Soyad;IBAN;Bölüm;Çalıştığı Birim;Danışman Öğretim Elemanı;İlgili Yıl ve Ay;Planlanan Çalışma Günleri;Gerçekleşen Çalışma Günü (QR);Toplam Planlanan Saat;Toplam Gerçekleşen Saat;Kullanılan İzin Günü;Kalan İzin Hakkı;Tamamlanan Görev Sayısı;Program Durumu;Dönemdeki İzinli Gün Sayısı;Devamsızlık Bildirimi Sayısı");
 
-            string periodLabel = (year.HasValue && year.Value > 0 ? year.Value.ToString() : "Tum Yillar")
-                + "/" + (month.HasValue && month.Value > 0 && rType != 4 ? month.Value.ToString("00") : "Tum Aylar");
+            string periodLabel = (year.HasValue && year.Value > 0 ? year.Value.ToString() : "Tüm Yıllar")
+                + "/" + (month.HasValue && month.Value > 0 && rType != 4 ? month.Value.ToString("00") : "Tüm Aylar");
 
             foreach (var st in students)
             {
@@ -1412,23 +1416,23 @@ namespace IskurOtomasyon.Controllers
                 sb.AppendLine(string.Join(";", new[]
                 {
                     CsvCell(selectedReportTitle),
-                    CsvCell(st.TcNo),
-                    CsvCell(st.StudentNumber),
+                    CsvNumberText(st.TcNo),
+                    CsvNumberText(st.StudentNumber),
                     CsvCell($"{st.FirstName} {st.LastName}"),
                     CsvCell(st.Iban),
                     CsvCell(st.Department?.DepartmentName ?? "-"),
-                    CsvCell(st.Unit?.UnitName ?? "Atanmadi"),
-                    CsvCell(adv != null ? $"{adv.Title} {adv.FullName}" : "Atanmadi"),
+                    CsvCell(st.Unit?.UnitName ?? "Atanmadı"),
+                    CsvCell(adv != null ? $"{adv.Title} {adv.FullName}" : "Atanmadı"),
                     CsvCell(periodLabel),
-                    CsvCell($"{plannedDayCount} Gun ({plannedDatesStr})"),
-                    CsvCell($"{actualDayCount} Gun"),
+                    CsvCell($"{plannedDayCount} Gün ({plannedDatesStr})"),
+                    CsvCell($"{actualDayCount} Gün"),
                     CsvCell($"{plannedHours:0.##} Saat"),
                     CsvCell($"{actualHours:0.##} Saat"),
-                    CsvCell($"{st.UsedLeaveDays} Gun"),
-                    CsvCell($"{st.TotalLeaveEntitlement - st.UsedLeaveDays} Gun"),
+                    CsvCell($"{st.UsedLeaveDays} Gün"),
+                    CsvCell($"{st.TotalLeaveEntitlement - st.UsedLeaveDays} Gün"),
                     CsvCell($"{completedTasks}/{totalTasks}"),
-                    CsvCell(st.IsActive ? "Aktif" : "Pasif / Ilisik Kesildi"),
-                    CsvCell($"{leaveDaysInPeriod} Gun"),
+                    CsvCell(st.IsActive ? "Aktif" : "Pasif / İlişik Kesildi"),
+                    CsvCell($"{leaveDaysInPeriod} Gün"),
                     CsvCell(absenceCount.ToString())
                 }));
             }
@@ -1437,7 +1441,7 @@ namespace IskurOtomasyon.Controllers
             {
                 UserId = currentUserId,
                 Action = "Rapor ve Kişisel Veri Dışa Aktarma (Excel/CSV)",
-                Details = $"{role} tarafından '{selectedReportTitle}' kapsamında {students.Count} öğrenciyi içeren ({periodLabel}) rapor dışa aktarıldı.",
+                Details = $"{UserRoles.ShortLabel(role)} tarafından '{selectedReportTitle}' kapsamında {students.Count} öğrenciyi içeren ({periodLabel}) rapor dışa aktarıldı.",
                 CreatedAt = DateTime.Now
             });
             await _context.SaveChangesAsync();
